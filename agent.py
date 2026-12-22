@@ -14,9 +14,20 @@ import time
 from pathlib import Path
 
 from bridge import TOOLS, TinyError, clean, preview
+from working import ACTIONS, WorkingSet
 
 HOME = Path(__file__).resolve().parent
-GUIDES = {"code": "prod-code.md", "journal": "kyb-journal.md", "kyb": "kyb.md"}
+GUIDES = {
+    "code": "prod-code.md",
+    "journal": "kyb-journal.md",
+    "kyb": "kyb.md",
+    "context": "context.md",
+}
+DEFAULT_MODEL = "claude-sonnet-5-6"
+
+
+def supported(model):
+    return model == DEFAULT_MODEL or model.startswith("pi/")
 
 
 def system_prompt():
@@ -24,7 +35,7 @@ def system_prompt():
 
 
 def schema(group):
-    actions = TOOLS[group]
+    actions = ACTIONS if group == "context" else TOOLS[group]
     description = (HOME / "tools" / GUIDES[group]).read_text(encoding="utf-8").strip()
     fields = {}
     for action, (required, optional) in actions.items():
@@ -83,7 +94,7 @@ class Busy(TinyError):
 
 class Proxy:
     def __init__(self, model=None):
-        self.model = model or "pi/claude-sonnet-5-5"
+        self.model = model or DEFAULT_MODEL
         self.fallback = None if model else "pi/gpt-6-luna"
         self.key = credential()
 
@@ -110,25 +121,20 @@ class Proxy:
         finally:
             conn.close()
 
-    def complete(self, messages):
+    def complete(self, messages, *, final=False):
         try:
-            return self.turn(messages)
+            return self.turn(messages, final=final)
         except Busy:
             if not self.fallback:
                 raise
             self.model, self.fallback = self.fallback, None
-            return self.turn(messages)
+            return self.turn(messages, final=final)
 
-    def turn(self, messages):
-        return self.request(
-            "chat/completions",
-            {
-                "model": self.model,
-                "messages": messages,
-                "tools": [schema(k) for k in TOOLS],
-                "stream": False,
-            },
-        )
+    def turn(self, messages, *, final=False):
+        body = {"model": self.model, "messages": messages, "stream": False}
+        if not final:
+            body["tools"] = [schema(k) for k in GUIDES]
+        return self.request("chat/completions", body)
 
 
 def invoke(servers, call, emit):
@@ -165,36 +171,64 @@ def invoke(servers, call, emit):
     return data.replace(str(servers[group].root), ".")
 
 
-def ask(servers, proxy, question, steps, emit):
+def ask(servers, proxy, question, steps, emit, *, history=(), extra=0, trace=False):
     messages = [
         {"role": "system", "content": system_prompt()},
+        *history,
         {"role": "user", "content": question},
     ]
+    work = WorkingSet(steps, extra)
     start = time.monotonic()
-    tokens = 0
-    for turn in range(1, steps + 1):
-        result = proxy.complete(messages)
+    tokens = cached = last_input = turn = 0
+    while turn < work.steps:
+        turn += 1
+        final = turn == work.steps
+        meter = (
+            f"[Tiny turn {turn}/{work.steps}, {work.steps - turn} remaining, "
+            f"{0 if final else work.extra} extra available. Last input {last_input} tokens, "
+            f"{tokens} total, {cached} cached. {work.size()} result chars, "
+            f"{work.hits} duplicates, {work.trimmed} evictions, {time.monotonic() - start:.1f}s.]"
+        )
+        if final:
+            meter += " Final answer now. No tools. Summarize verified evidence and state what is missing."
+        elif turn == work.steps - 1:
+            meter += " Last chance for tools. Prefer answering now."
+        # Keep the prefix stable across turns for provider caching. Session
+        # storage only sees the original question and the final answer.
+        last = messages[-1]
+        messages[-1]["content"] = last["content"] + "\n\n" + meter
+        packet = [dict(m) for m in messages]
+        result = proxy.complete(packet, final=final)
         message = result["choices"][0]["message"]
         usage = result.get("usage") or {}
+        last_input = usage.get("prompt_tokens") or 0
+        cached += (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
         tokens += usage.get("total_tokens") or 0
+        model = clean(str(result.get("model") or proxy.model))
         emit(
-            f"· {proxy.model}  {turn}/{steps}  {tokens or '?'} tokens  {time.monotonic() - start:.1f}s"
+            f"· {model}  {turn}/{work.steps}  input {last_input or '?'}  "
+            f"total {tokens or '?'}  cache {cached}  {time.monotonic() - start:.1f}s"
         )
+        if trace:
+            emit(f"  {meter} tools={'off' if final else 'on'}")
         calls = message.get("tool_calls") or []
         if not calls:
             answer = message.get("content")
             if not isinstance(answer, str) or not answer.strip():
                 raise TinyError("Empty model reply")
             return clean(answer)
-        if len(calls) > 4 or turn == steps:
-            break
+        if final:
+            raise TinyError(
+                "The model returned tool calls despite the final answer request"
+            )
+        if len(calls) > 4:
+            emit("  ! Only the first four tool calls will run")
+            calls = calls[:4]
         messages.append({"role": "assistant", "content": None, "tool_calls": calls})
         for call in calls:
-            try:
-                data = invoke(servers, call, emit)
-            except TinyError as error:
-                data = f"Cannot run tool: {error}"
             messages.append(
-                {"role": "tool", "tool_call_id": call["id"], "content": data}
+                work.handle(
+                    call, lambda c=call: invoke(servers, c, emit), turn, emit, trace
+                )
             )
-    raise TinyError("Tool or turn limit reached")
+    raise TinyError("Invalid turn budget")

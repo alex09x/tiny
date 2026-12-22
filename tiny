@@ -13,9 +13,10 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from agent import Proxy, ask, schema, system_prompt
+from agent import DEFAULT_MODEL, GUIDES, Proxy, ask, schema, supported, system_prompt
 from bridge import TOOLS, Server, TinyError, clean, preview
 from knowledge import Knowledge
+from sessions import Session, listing
 
 
 def project(directory):
@@ -29,6 +30,47 @@ def project(directory):
     raise TinyError("Run Tiny inside a Git checkout or pass --repo PATH")
 
 
+def options(cli, child=False):
+    def default(value):
+        return argparse.SUPPRESS if child else value
+
+    target = cli.add_mutually_exclusive_group()
+    target.add_argument(
+        "--continue",
+        "-c",
+        dest="latest",
+        action="store_true",
+        default=default(False),
+        help="continue the last session in this checkout",
+    )
+    target.add_argument("--resume", metavar="ID", default=default(None))
+    target.add_argument(
+        "--no-save",
+        action="store_true",
+        default=default(False),
+        help="keep the conversation only in memory",
+    )
+    cli.add_argument(
+        "--model",
+        default=default(os.getenv("TINY_MODEL")),
+        help=f"pin a model (default {DEFAULT_MODEL})",
+    )
+    cli.add_argument("--steps", type=int, choices=range(1, 13), default=default(6))
+    cli.add_argument(
+        "--extra-steps",
+        type=int,
+        choices=range(7),
+        default=default(0),
+        help="reserve the model can request once per question",
+    )
+    cli.add_argument(
+        "--trace",
+        action="store_true",
+        default=default(False),
+        help="show model budget and tool arguments on stderr",
+    )
+
+
 def parser():
     cli = argparse.ArgumentParser(
         prog="tiny",
@@ -37,17 +79,18 @@ def parser():
     cli.add_argument(
         "--repo", type=Path, default=Path.cwd(), help="project or subdirectory"
     )
-    commands = cli.add_subparsers(dest="command", required=True)
+    options(cli)
+    commands = cli.add_subparsers(dest="command")
+    commands.add_parser("sessions", help="list local conversations for this checkout")
     guides = commands.add_parser("tools", help="print the instructions the model sees")
-    guides.add_argument("group", nargs="?", choices=[*TOOLS, "prompt"])
+    guides.add_argument("group", nargs="?", choices=[*GUIDES, "prompt"])
     commands.add_parser(
         "doctor", help="check the project and the two MCP servers offline"
     )
-    commands.add_parser("models", help="list subscription models via the local proxy")
+    commands.add_parser("models", help="list supported models via the local proxy")
     run = commands.add_parser("ask", help="ask a question via the local proxy")
     run.add_argument("question")
-    run.add_argument("--model", default=os.getenv("TINY_MODEL"))
-    run.add_argument("--steps", type=int, choices=range(1, 13), default=6)
+    options(run, child=True)
     for group, actions in TOOLS.items():
         group_cli = commands.add_parser(group, help=f"query {group} without a model")
         sub = group_cli.add_subparsers(dest="action", required=True)
@@ -62,22 +105,83 @@ def parser():
     return cli
 
 
+def converse(args, root, servers):
+    if args.model is not None and not supported(args.model):
+        raise TinyError("Use a model from tiny models")
+    if sum((args.latest, args.resume is not None, args.no_save)) > 1:
+        raise TinyError("Choose only one of --continue, --resume and --no-save")
+    session = Session(
+        root, resume=args.resume, latest=args.latest, save=not args.no_save
+    )
+    proxy = Proxy(args.model)
+
+    def emit(text):
+        print(text, file=sys.stderr)
+
+    def label():
+        emit(
+            f"Session {session.id if session.save else 'temporary'} · {len(session.pairs)} prior answers · {proxy.model}"
+        )
+
+    label()
+    while True:
+        if args.command == "ask":
+            question = args.question
+        else:
+            try:
+                question = input("tiny › " if sys.stdin.isatty() else "").strip()
+            except EOFError:
+                return
+            if question in ("/exit", "/quit"):
+                return
+            if question == "/new":
+                session = Session(root, save=not args.no_save)
+                label()
+                continue
+            if not question:
+                continue
+        history = session.history()
+        if len(history) < len(session.pairs) * 2:
+            emit(f"  Using the most recent {len(history) // 2} conversation pairs")
+        answer = ask(
+            servers,
+            proxy,
+            question,
+            args.steps,
+            emit,
+            history=history,
+            extra=args.extra_steps,
+            trace=args.trace,
+        )
+        print(answer, flush=True)
+        session.append(question, answer)
+        if args.command == "ask":
+            return
+
+
 def main():
     args = parser().parse_args()
     if args.command == "tools":
         if args.group in (None, "prompt"):
             print(system_prompt())
-        for name in TOOLS:
+        for name in GUIDES:
             if args.group in (None, name):
                 print(f"\n[{name}]\n{schema(name)['function']['description']}")
         return
     if args.command == "models":
         for row in Proxy(None).request("models")["data"]:
-            if row["id"].startswith("pi/"):
+            if supported(row["id"]):
                 print(clean(row["id"]))
         return
     root = project(args.repo)
     print(f"Tiny · {clean(str(root))}", file=sys.stderr)
+    if args.command == "sessions":
+        from datetime import datetime, timezone
+
+        for modified, ident in listing(root):
+            stamp = datetime.fromtimestamp(modified / 1e9, timezone.utc)
+            print(ident, stamp.astimezone().isoformat(timespec="seconds"))
+        return
     servers = {
         group: Knowledge(root) if group == "kyb" else Server(root, group)
         for group in TOOLS
@@ -94,18 +198,8 @@ def main():
                 if expected - server.names:
                     raise TinyError(f"Missing operations on {group}")
                 print(f"{group} · {len(expected)} operations · OK")
-        elif args.command == "ask":
-            if args.model is not None and not args.model.startswith("pi/"):
-                raise TinyError("Use a pi/ subscription model from tiny models")
-            print(
-                ask(
-                    servers,
-                    Proxy(args.model),
-                    args.question,
-                    args.steps,
-                    lambda text: print(text, file=sys.stderr),
-                )
-            )
+        elif args.command in (None, "ask"):
+            converse(args, root, servers)
         else:
             fields = " ".join(TOOLS[args.command][args.action]).split()
             values = {k: vars(args)[k] for k in fields if vars(args)[k] is not None}

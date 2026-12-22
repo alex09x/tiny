@@ -20,7 +20,7 @@ TOOLS = {
     "code": {
         "outline": ("path", ""),
         "symbols": ("query", "path"),
-        "definition": ("symbol", "path"),
+        "definition": ("symbol", "path start end"),
         "references": ("symbol", "path"),
         "callers": ("symbol", "path"),
         "search": ("query", "path"),
@@ -68,6 +68,8 @@ def tool_input(root, group, action, args):
             or not v.isprintable()
         ):
             raise TinyError("Expected a short, single-line string")
+    if "start" in data and "end" in data and data["end"] < data["start"]:
+        raise TinyError("End precedes start")
     if "path" in data:
         path = Path(data["path"])
         if (
@@ -93,7 +95,7 @@ def tool_input(root, group, action, args):
     if group == "journal" and action in ("search", "recent"):
         data["limit"] = 5
     if group == "code" and action in ("symbols", "search", "references"):
-        data["limit"] = 10
+        data["limit"] = 5 if action == "search" else 10
     if action == "outline":
         data.update(max_items=60, max_bytes=6000)
     return f"{group}_{action}", data
@@ -180,6 +182,9 @@ class Server:
 
     def call(self, action, args):
         name, params = tool_input(self.root, self.group, action, args)
+        bounds = None
+        if name == "code_definition" and ("start" in params or "end" in params):
+            bounds = (params.pop("start", 1), params.pop("end", 10_000_000))
         self.start()
         if name not in self.names:
             raise TinyError(f"MCP server does not offer {name}")
@@ -187,6 +192,19 @@ class Server:
         if result.get("isError"):
             raise TinyError(f"{name} failed")
         text = "\n".join(x["text"] for x in result["content"] if x["type"] == "text")
+        if bounds:
+            selected = []
+            for line in text.splitlines():
+                number, sep, _ = line.partition("|")
+                if (
+                    sep
+                    and number.strip().isdecimal()
+                    and bounds[0] <= int(number) <= bounds[1]
+                ):
+                    selected.append(line)
+            if not selected:
+                raise TinyError("No lines in that range of the returned definition")
+            text = "\n".join(selected)
         # Count local matches before shortening a long JSON response for display.
         return text if self.group == "journal" else preview(text)
 
