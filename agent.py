@@ -16,8 +16,10 @@ from pathlib import Path
 import cache_report
 import compact as grouped
 import dispatcher
+import prefetch
 from batch import batch
-from bridge import TOOLS, TinyError, clean, preview
+from bridge import TOOLS, Server, TinyError, clean, preview
+from timing import Timings
 from usage import Usage
 from working import ACTIONS, WorkingSet
 
@@ -36,7 +38,9 @@ def supported(model):
     return model == DEFAULT_MODEL or model.startswith("pi/")
 
 
-def system_prompt(compact=False):
+def system_prompt(compact=False, fast=False):
+    if fast:
+        return (HOME / "prompt-fast.md").read_text(encoding="utf-8").strip()
     hint = (
         f"Batch up to {grouped.LIMIT} independent lookups into one run per turn."
         if compact
@@ -50,9 +54,9 @@ def system_prompt(compact=False):
     )
 
 
-def schema(group, *, notes=False):
+def schema(group, *, notes=False, fast=False):
     if group == "run":
-        return grouped.schema(notes)
+        return grouped.schema(notes, fast=fast)
     if group == "tools":
         return dispatcher.discovery(notes)
     actions = ACTIONS if group == "context" else TOOLS[group]
@@ -129,6 +133,7 @@ class Proxy:
         self.key = credential()
         self.notes = False
         self.catalog = None
+        self.fast = False
 
     def request(self, path, body=None):
         conn = http.client.HTTPConnection("127.0.0.1", 8317, timeout=90)
@@ -164,6 +169,8 @@ class Proxy:
 
     def turn(self, messages, *, final=False):
         body = {"model": self.model, "messages": messages, "stream": False}
+        if self.fast and self.model == DEFAULT_MODEL:
+            body["reasoning_effort"] = "low"
         # A single answer-only call has no prefix to preserve.
         if not final or any(m["role"] == "tool" for m in messages):
             body["tools"] = self.catalog or [
@@ -223,18 +230,28 @@ def ask(
     live=False,
     breakdown=False,
     compact=False,
+    fast=False,
 ):
+    clock = Timings()
+    compact = compact or fast
+    if isinstance(servers.get("code"), Server):
+        servers["code"].quick = fast
+    if fast and steps > 1:
+        question = prefetch.seed(servers, question, emit, stats)
+        clock.prefetch = time.monotonic() - clock.started
     messages = [
-        {"role": "system", "content": system_prompt(compact)},
+        {"role": "system", "content": system_prompt(compact, fast)},
         *history,
         {"role": "user", "content": question},
     ]
     work = WorkingSet(steps, extra)
     accounting = Usage(len(history))
     proxy.notes = writer is not None and writer.mode == "note"
+    proxy.fast = fast
     runs = grouped.Runs() if compact else None
     proxy.catalog = [
-        schema(k, notes=proxy.notes) for k in (("run",) if runs else dispatcher.INITIAL)
+        schema(k, notes=proxy.notes, fast=fast)
+        for k in (("run",) if runs else dispatcher.INITIAL)
     ]
 
     def dispatch(clients, call, log):
@@ -246,7 +263,7 @@ def ask(
             return guide
         return invoke(clients, call, log)
 
-    start = time.monotonic()
+    start = clock.started
     tokens = cached = last_input = turn = 0
     calls_seen = 0
     while turn < work.steps:
@@ -269,7 +286,7 @@ def ask(
         last = messages[-1]
         messages[-1]["content"] = last["content"] + "\n\n" + meter
         packet = runs.packet(messages) if runs else [dict(m) for m in messages]
-        result = proxy.complete(packet, final=final)
+        result = clock.request(proxy, packet, final)
         message = result["choices"][0]["message"]
         usage = result.get("usage") or {}
         last_input = usage.get("prompt_tokens") or 0
@@ -286,6 +303,7 @@ def ask(
                 turns=turn,
                 input=stats.get("input", 0) + last_input,
                 **accounting.export(),
+                **clock.export(),
             )
             stats["operations"] = sum(runs.operations.values()) if runs else calls_seen
             stats["lookups"] = work.lookups
@@ -317,6 +335,8 @@ def ask(
         if trace:
             emit(f"  {meter} tools={'off' if final else 'on'}")
         if not calls:
+            if live or trace or breakdown or fast:
+                emit(clock.display())
             if not (breakdown or trace):
                 emit(cache_report.totals_line(summary))
             if runs:
@@ -340,6 +360,7 @@ def ask(
         calls_seen += len(calls)
         if stats is not None:
             stats["tools"] = calls_seen
+        tool_start = time.monotonic()
         if runs:
             runs.execute(
                 messages,
@@ -352,9 +373,11 @@ def ask(
                 dispatch,
                 writer,
             )
+            clock.update(tool_start, stats)
             continue
         resolved = [dispatcher.resolve(c) for c in calls]
         messages.extend(
             batch(work, servers, resolved, turn, emit, trace or live, dispatch, writer)
         )
+        clock.update(tool_start, stats)
     raise TinyError("Invalid turn budget")

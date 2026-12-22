@@ -39,6 +39,7 @@ tiny models
 tiny ask --trace 'Where is a retry scheduled? Cite the relevant code.'
 tiny ask --tokens 'Which tool selects the review model?'
 tiny ask --compact --trace 'Trace how a model request times out.'
+tiny ask --fast --tokens 'How does WorkingSet.handle in working.py handle duplicate lookups?'
 tiny ask --continue 'What happens if the model is unavailable?'
 tiny ask --no-save --steps 6 --extra-steps 3 'Trace how a candidate reaches review.'
 ```
@@ -75,6 +76,34 @@ local journal client after a completed answer. It never writes to shared KYB.
 Use `tiny journal recent` and `tiny journal digest tiny-SESSION_ID` to inspect
 entries. Treat notes as unverified, model-written evidence. A note or answer
 can contain sensitive project information. Use `--no-save` for sensitive work.
+
+## Fast mode
+
+`tiny --fast` starts a conversation. `tiny ask --fast '...'` asks one question.
+Use this mode for code questions in a checkout approved for your model provider.
+It includes Compact. Standard mode and `--compact` still wait for the model to
+choose its reads.
+
+Fast mode looks for filenames, identifiers, CLI flags and named features in
+the question. Before the first model request it can use Git and the existing
+prod-code index to select up to four tracked files and send up to 8,400 characters
+of numbered excerpts and locations. These extra reads run in groups of up to
+four. The excerpts omit comments, blank lines and some indentation. Use a
+normal read to verify detailed behavior. The file selection is heuristic and may
+miss the right code. There is no automatic journal or shared KYB lookup.
+With just one allowed turn, Tiny sends no tools or initial excerpts.
+
+During Fast mode, `symbols` uses ranked index matches. For exhaustive review,
+use the standard analyzer-backed command `tiny code symbols NAME` and inspect
+the references. Fast mode requests low reasoning effort for the default Sonnet
+5.6 route. A gateway may map this setting differently. All other models keep
+their provider defaults. See `tiny --fast tools` for the shorter instructions.
+
+Use `--trace` or `--tokens` to see wall time split between initial lookups,
+the model round trips (including proxy and network), and subsequent tool
+batches. Concurrent tool times overlap. The summary counts a batch only once.
+`tiny bench --fast --json` reports these phases in milliseconds, individual
+turn times, and initial read counts separately from model-requested lookups.
 
 ## Experimental single-tool mode
 
@@ -141,6 +170,8 @@ for documented decisions. Direct CLI queries select the source explicitly.
 - `ask` sends your question, selected source and Git excerpts and requested project KYB entries through the local CLIProxyAPI
   endpoint at `127.0.0.1:8317/v1`. The proxy can forward them to a hosted model.
   Keep secrets out of questions and only use projects approved for that provider.
+  With `--fast`, source excerpts may be sent even when the model does not ask
+  for them. `--no-save` only controls persistence. It does not disable network calls.
 - The KYB client receives the Git root and an optional topic. Tiny requires an
   isolated response for that workspace. It selects project-tagged facts and
   project lessons, discarding global lessons and the combined text. KYB uses

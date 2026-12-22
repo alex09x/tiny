@@ -92,6 +92,12 @@ def options(cli, child=False):
         help="experiment with one multi-command tool called run",
     )
     cli.add_argument(
+        "--fast",
+        action="store_true",
+        default=default(False),
+        help="use Compact and preload relevant tracked source excerpts for this question",
+    )
+    cli.add_argument(
         "--trace",
         action="store_true",
         default=default(False),
@@ -190,6 +196,7 @@ def converse(args, root, servers):
             live=args.live or sys.stderr.isatty(),
             breakdown=args.tokens,
             compact=args.compact,
+            fast=args.fast,
         )
         print(answer, flush=True)
         session.append(question, answer)
@@ -206,12 +213,14 @@ def main():
     args = parser().parse_args()
     if args.command == "tools":
         if args.group in (None, "prompt"):
-            print(system_prompt(args.compact))
+            print(system_prompt(args.compact or args.fast, args.fast))
             if args.group == "prompt":
                 return
-        initial = ("run",) if args.compact else INITIAL
+        initial = ("run",) if args.compact or args.fast else INITIAL
         for name in initial if args.group is None else (args.group,):
-            guide = schema(name, notes=not args.no_save and args.journal == "note")
+            guide = schema(
+                name, notes=not args.no_save and args.journal == "note", fast=args.fast
+            )
             print(f"\n[{name}]\n{guide['function']['description']}")
         return
     if args.command == "models":

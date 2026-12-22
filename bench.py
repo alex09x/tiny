@@ -24,6 +24,12 @@ def configure(commands):
         "bench", help="score project questions with fixed answers"
     )
     cli.add_argument(
+        "--fast",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="use bounded initial source lookups",
+    )
+    cli.add_argument(
         "--compact",
         action="store_true",
         default=argparse.SUPPRESS,
@@ -61,7 +67,7 @@ def matches(reply, expected, source):
     return value.strip() == expected and path == source
 
 
-def trial(model, servers, case, steps, compact=False):
+def trial(model, servers, case, steps, compact=False, fast=False):
     key, q, expected, source = case
     stats = {"tokens": 0, "cached": 0, "tools": 0, "turns": 0, "input": 0}
     start = time.monotonic()
@@ -76,6 +82,7 @@ def trial(model, servers, case, steps, compact=False):
             lambda _: None,
             stats=stats,
             compact=compact,
+            fast=fast,
         )
     except (TinyError, OSError, KeyError, TypeError, ValueError) as exc:
         error = (
@@ -98,6 +105,14 @@ def summary(model, records):
         for k in ("tokens", "cached", "input", "tools", "turns", "seconds")
     }
     sums["seconds"] = round(sums["seconds"], 2)
+    for key in (
+        "prefetch_ms",
+        "model_ms",
+        "tools_ms",
+        "initial_lookups",
+        "initial_chars",
+    ):
+        sums[key] = sum(row.get(key, 0) for row in records)
     sums.update(
         cache_report.summary(
             [step for row in records for step in row.get("usage_steps", [])]
@@ -142,7 +157,7 @@ def run(root, servers, args):
     for model in models:
         group = []
         for case in cases:
-            row = trial(model, servers, case, args.steps, args.compact)
+            row = trial(model, servers, case, args.steps, args.compact, args.fast)
             group.append(row)
             results.append(row)
             status = row["error"] or ("pass" if row["pass"] else "miss")
@@ -154,7 +169,12 @@ def run(root, servers, args):
     if args.json:
         print(
             json.dumps(
-                {"compact": args.compact, "results": results, "summary": totals},
+                {
+                    "compact": args.compact or args.fast,
+                    "fast": args.fast,
+                    "results": results,
+                    "summary": totals,
+                },
                 ensure_ascii=False,
             )
         )
@@ -168,4 +188,7 @@ def run(root, servers, args):
             peak = cache_report.count(row["peak_input"])
             print(
                 f"{row['model']:26} {row['correct']:>2}/{row['cases']:<3} {row['tokens']:>8}  {row['seconds']:>6}   {ratio:>8} {reuse:>8} {peak:>9} {row['tools']:>7} {row['operations']:>5} {row['lookups']:>8} {row['errors']:>7}"
+            )
+            print(
+                f"  Initial reads {row['prefetch_ms'] / 1000:.2f}s ({row['initial_lookups']} probes) · model {row['model_ms'] / 1000:.2f}s · tools {row['tools_ms'] / 1000:.2f}s"
             )

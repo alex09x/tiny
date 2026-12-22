@@ -65,6 +65,13 @@ def estimate(packet, catalog, prior, prompt_tokens):
         if sep:
             sizes["meter"] += encoded(sep + meter)
             body = content
+        if (
+            label == "question"
+            and body.startswith("[Tiny initial context · ")
+            and "\n\n[User request]\n" in body
+        ):
+            excerpts, marker, body = body.partition("\n\n[User request]\n")
+            sizes["initial context"] += encoded(excerpts + marker)
         sizes[label] += encoded(body)
     total = sum(sizes.values())
     if not total or not prompt_tokens:

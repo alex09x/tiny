@@ -187,6 +187,7 @@ def executable(root, command):
 
 class Server:
     def __init__(self, root, group):
+        self.quick = False
         self.root = root
         self.group = group
         self.process = None
@@ -199,7 +200,8 @@ class Server:
         if index == 0:
             return self
         if index not in self.peers:
-            self.peers[index] = Server(self.root, self.group)
+            self.peers[index] = type(self)(self.root, self.group)
+        self.peers[index].quick = self.quick
         return self.peers[index]
 
     def start(self):
@@ -261,6 +263,10 @@ class Server:
 
     def call(self, action, args):
         name, params = tool_input(self.root, self.group, action, args)
+        if name == "code_symbols" and self.quick:
+            from discovery import symbols
+
+            return symbols(self, params)
         if name == "code_source":
             return self.read_lines(params, args)
         detail = params.pop("detail", "full")

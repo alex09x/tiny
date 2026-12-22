@@ -57,9 +57,13 @@ HELP = {
 }
 
 
-def schema(notes=False):
+def schema(notes=False, *, fast=False):
     description = (
-        Path(__file__).with_name("tools").joinpath("run.md").read_text().strip()
+        Path(__file__)
+        .with_name("tools")
+        .joinpath("run-fast.md" if fast else "run.md")
+        .read_text()
+        .strip()
     )
     if notes:
         description += "\nUse note TEXT only for a verified local decision with source evidence. No secrets."
