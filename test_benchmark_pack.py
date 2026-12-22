@@ -14,7 +14,7 @@ from unittest.mock import patch
 from benchmarks import DATA, apply_patch, cases, checkout, git
 from benchmarks.grade import grade, rust, verdict
 from benchmarks.report import aggregate, compare, delta
-from benchmarks.runner import contract, export, usage
+from benchmarks.runner import candidate, contract, diagnostics, export, usage
 from bridge import TinyError
 
 
@@ -93,6 +93,69 @@ class FrozenPack(unittest.TestCase):
         fresh = self.d / "fresh"
         checkout(fresh, html, self.d)
         self.assertEqual(grade(fresh, html, diff), verdict(4, 4))
+
+    def test_candidate_retains_safe_verification_reason(self):
+        import subprocess
+
+        for detail, expected in [
+            ("Package-wide tests require --test NAME", "package_filter_required"),
+            ("Existing test changed: private/path", "existing_test_changed"),
+            ("No affected tests. private/path", "no_affected_tests"),
+            ("Same failing tests on HEAD. private/path", "baseline_failure"),
+            ("worker message with private/path", "unknown"),
+        ]:
+            log = f"  Tests · unverified · {detail}\n".encode()
+            proc = subprocess.CompletedProcess([], 2, b"diff", log)
+            with patch("benchmarks.runner.subprocess.run", return_value=proc):
+                diff, metrics = candidate({"question": "fix"}, self.d, "stub", 6)
+            self.assertEqual(diff, b"diff")
+            self.assertEqual(metrics["internal"], "unverified")
+            self.assertEqual(metrics["internal_reason"], expected)
+            self.assertNotIn("private", str(metrics))
+
+    def test_operation_times_count_repeats_and_failed_requests(self):
+        import contextlib
+        import io
+        import os
+
+        from transport import Transport
+
+        log = io.StringIO()
+        client = Transport(self.d, "code")
+        params = {
+            "name": "code_workflow",
+            "arguments": {
+                "steps": [{"tool": "preview", "args": {"path": "private/path"}}]
+            },
+        }
+        with (
+            contextlib.redirect_stderr(log),
+            patch.object(client, "_request", return_value={}),
+        ):
+            with patch.dict(os.environ, {"TINY_BENCH_TIMINGS": "0"}):
+                client.request("tools/call", params)
+                self.assertFalse(log.getvalue())
+            with (
+                patch.dict(os.environ, {"TINY_BENCH_TIMINGS": "1"}),
+                patch("timing.time.monotonic", side_effect=[0, 0.1, 1, 1.25, 2, 2.5]),
+            ):
+                client.request("tools/call", params)
+                client.request("tools/call", {"name": "private_name"})
+                with (
+                    patch.object(client, "_request", side_effect=TinyError("private")),
+                    self.assertRaises(TinyError),
+                ):
+                    client.request("tools/call", params)
+        self.assertNotIn("private", log.getvalue())
+        metrics = diagnostics(log.getvalue() + "Tiny timing · injected · 25 ms\n")
+        self.assertEqual(
+            metrics["operation_times"],
+            {
+                "preview": {"calls": 2, "total_ms": 600, "max_ms": 500},
+                "other": {"calls": 1, "total_ms": 250, "max_ms": 250},
+            },
+        )
+        self.assertIsNone(metrics["internal"])
 
     def test_turn_accounting_covers_repair(self):
         text = "  2 model turns · 1 run calls · 3 operations\nTokens · in 1,010 · out 4 · total 1,014\n  cached reads 800 · writes 10\n"

@@ -12,6 +12,8 @@ import select
 import subprocess
 import time
 
+from timing import operation, trace_time
+
 
 class TinyError(Exception):
     pass
@@ -55,6 +57,7 @@ class Transport:
             raise
 
     def request(self, method, params, timeout=45):
+        start = time.monotonic()
         try:
             return self._request(method, params, timeout)
         except BaseException as exc:
@@ -62,6 +65,9 @@ class Transport:
             if isinstance(exc, (OSError, ValueError, KeyError, TypeError)):
                 raise TinyError(f"{self.group} MCP connection failed") from exc
             raise
+        finally:
+            if os.environ.get("TINY_BENCH_TIMINGS") == "1":
+                trace_time(operation(method, params), start)
 
     def write(self, packet):
         data = json.dumps({"jsonrpc": "2.0", **packet}).encode() + b"\n"

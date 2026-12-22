@@ -32,6 +32,8 @@ The JSON includes the suite and grader fingerprints, Git revisions, prod-code ve
 
 `--compare` rejects different case sets, fixture or grader hashes, model lists and turn or repeat budgets. It reports pass/fail transitions and percentage changes on paired successes only. A negative time or token change is a reduction. Inspect failures and errors first. The suite is a regression set, not evidence of performance on unseen tasks.
 
+For live candidates, `operation_times` groups Git and MCP calls by operation. Each group records `calls`, `total_ms` and `max_ms`. Requests can run concurrently and include the initial lookup, so use the phase timers for wall time. The counters contain no filenames, tool arguments or replies. If Tiny could not confirm a patch, `internal_reason` gives a category such as `package_filter_required`, `no_affected_tests` or `unknown`. The independent grader still evaluates the patch.
+
 ## Fixtures and isolation
 
 - R01–R12 require a single return-expression repair. Tests exercise 91 boundary conditions.

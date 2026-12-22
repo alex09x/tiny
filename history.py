@@ -12,6 +12,7 @@ import subprocess
 import time
 
 from bridge import TinyError, executable, preview, tool_input
+from timing import trace_time
 
 
 class Git:
@@ -36,6 +37,7 @@ class Git:
             GIT_ALLOW_PROTOCOL="",
             GIT_TERMINAL_PROMPT="0",
         )
+        start = time.monotonic()
         try:
             p = subprocess.run(
                 [
@@ -60,6 +62,8 @@ class Git:
             raise TinyError(
                 "Cannot read committed history here. Check path, revision and line."
             ) from None
+        finally:
+            trace_time("git_worktree" if "worktree" in args else "git", start)
 
     def tracked(self):
         names = (

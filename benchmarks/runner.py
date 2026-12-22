@@ -7,6 +7,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from pathlib import Path
 
 from agent import DEFAULT_MODEL, supported
 from bridge import TinyError
+from timing import BUCKETS
 
 from . import HOME, ROOT, cases, checkout, digest, git
 from .grade import error, grade
@@ -75,6 +77,43 @@ def usage(log):
     )
 
 
+def diagnostics(log):
+    """Capture bounded host diagnostics, never raw project output."""
+    buckets = {}
+    for name, ms in re.findall(
+        r"^Tiny timing · (\w+) · (\d{1,9}) ms$", log, re.MULTILINE
+    ):
+        if name in BUCKETS:
+            item = buckets.setdefault(name, {"calls": 0, "total_ms": 0, "max_ms": 0})
+            item["calls"] += 1
+            item["total_ms"] += int(ms)
+            item["max_ms"] = max(item["max_ms"], int(ms))
+    rows = re.findall(
+        r"^  Tests · (passed|failed|unverified)(?: · (.*))?$", log, re.MULTILINE
+    )
+    state, detail = rows[-1] if rows else (None, "")
+    info = {"internal": state, "operation_times": buckets}
+    if state == "unverified":
+        reasons = {
+            "Package-wide tests require": "package_filter_required",
+            "Existing test changed": "existing_test_changed",
+            "No affected tests": "no_affected_tests",
+            "Refused broad test scope": "broad_scope",
+            "Same failing tests on HEAD": "baseline_failure",
+            "Cannot establish a matching HEAD": "baseline_unavailable",
+            "No test results": "no_results",
+            "incomplete coverage": "incomplete_coverage",
+            "no confirmed tests": "no_confirmed_tests",
+            "tool_unavailable": "tool_unavailable",
+            "not_started": "not_started",
+            "MCP timeout": "mcp_timeout",
+        }
+        info["internal_reason"] = next(
+            (label for text, label in reasons.items() if text in detail), "unknown"
+        )
+    return info
+
+
 def candidate(task, root, model, steps):
     command = "ask" if "expected" in task else "edit"
     proc = subprocess.run(
@@ -95,6 +134,7 @@ def candidate(task, root, model, steps):
             task["question"],
         ],
         capture_output=True,
+        env={**os.environ, "TINY_BENCH_TIMINGS": "1"},
         stdin=subprocess.DEVNULL,
         timeout=480,
         check=False,
@@ -102,9 +142,7 @@ def candidate(task, root, model, steps):
     log = proc.stderr.decode(errors="replace")
     measurements = usage(log)
     measurements["exit"] = proc.returncode
-    measurements["internal"] = next(
-        iter(re.findall(r"^  Tests · (\w+)", log, re.MULTILINE)[-1:]), None
-    )
+    measurements.update(diagnostics(log))
     if proc.returncode and not proc.stdout:
         reason = re.search(
             r"HTTP [45]\d\d|MCP timeout|No edits proposed|Analyzer errors|No such project path|Expected JSON with edits|preview:|Incomplete model response",
