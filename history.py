@@ -22,6 +22,9 @@ class Git:
         executable(self.root, "git")
 
     def read(self, *args):
+        return preview(self._output(*args).decode(errors="replace").strip())
+
+    def _output(self, *args):
         exe, env = executable(self.root, "git")
         env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
         env.update(
@@ -52,11 +55,36 @@ class Git:
                 check=True,
                 timeout=10,
             )
-            return preview(p.stdout.decode(errors="replace").strip())
+            return p.stdout
         except (OSError, subprocess.SubprocessError):
             raise TinyError(
                 "Cannot read committed history here. Check path, revision and line."
             ) from None
+
+    def tracked(self):
+        names = (
+            self._output("ls-files", "--cached", "-z", "--")
+            .decode(errors="replace")
+            .split("\0")
+        )
+        return [
+            p
+            for p in names
+            if p
+            and p.isprintable()
+            and not any(part.startswith((".", "-")) for part in p.split("/"))
+        ]
+
+    def resolve_file(self, name):
+        names = self.tracked()
+        if name in names:
+            return name
+        matches = [p for p in names if p.endswith("/" + name)]
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            raise TinyError("Ambiguous file. Choose one: " + ", ".join(matches[:6]))
+        raise TinyError("Not a tracked file. Try paths with a filename fragment.")
 
     def revision(self, value):
         if not re.fullmatch(r"(?:[a-fA-F0-9]{7,64}|HEAD(?:~[0-9]{1,4})?)", value):
@@ -67,6 +95,17 @@ class Git:
 
     def call(self, action, args):
         _, p = tool_input(self.root, "git", action, args)
+        if action == "paths":
+            terms = p["query"].lower().split()
+            names = [s for s in self.tracked() if any(t in s.lower() for t in terms)]
+            names.sort(
+                key=lambda s: (
+                    not any(t in s.rsplit("/", 1)[-1].lower() for t in terms),
+                    len(s),
+                    s,
+                )
+            )
+            return preview("\n".join(names[:32]) or "No matching tracked file")
         path = p.get("path")
         if action == "history":
             return self.read(

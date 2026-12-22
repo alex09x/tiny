@@ -43,7 +43,7 @@ def system_prompt(compact=False):
         else "Batch up to four independent lookups per turn."
     )
     return (
-        (HOME / "prompt.md")
+        (HOME / ("prompt-compact.md" if compact else "prompt.md"))
         .read_text(encoding="utf-8")
         .strip()
         .replace("{{batch}}", hint)

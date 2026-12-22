@@ -18,6 +18,8 @@ from dispatcher import OPTIONAL
 LIMIT = 16
 SIZE = 8192
 REST = {
+    "text": ("code", "text", "query"),
+    "paths": ("git", "paths", "query"),
     "find": ("code", "search", "query"),
     "files": ("code", "files", "query"),
     "kyb": ("kyb", "context", "topic"),
@@ -27,6 +29,7 @@ REST = {
     "extend": ("context", "extend", "reason"),
 }
 FIXED = {
+    "read": ("code", "read", "path"),
     "outline": ("code", "outline", "path"),
     "symbols": ("code", "symbols", "query path?"),
     "refs": ("code", "references", "symbol path?"),
@@ -94,12 +97,18 @@ def parse(line):
     words = shlex.split(line, comments=False)
     if not words:
         raise TinyError("Empty command")
-    name = words.pop(0)
     cap = None
+    if re.fullmatch(r"@[0-9]+", words[0]):
+        cap = int(words.pop(0)[1:])
+    if not words:
+        raise TinyError("Missing command")
+    name = words.pop(0)
     if words and re.fullmatch(r"@[0-9]+", words[-1]):
+        if cap is not None:
+            raise TinyError("Use only one result cap")
         cap = int(words.pop()[1:])
-        if not 120 <= cap <= 6000:
-            raise TinyError("Result cap must be 120–6000")
+    if cap is not None and not 120 <= cap <= 6000:
+        raise TinyError("Result cap must be 120–6000")
     args = {}
     if name == "help":
         if len(words) != 1 or words[0] not in OPTIONAL:
@@ -113,13 +122,20 @@ def parse(line):
         )
     if name in REST:
         group, action, key = REST[name]
+        # Use the same deduplication key as a direct symbol lookup.
+        if name == "text" and len(words) == 1 and words[0].isidentifier():
+            action = "symbols"
         if not words and name != "kyb":
             raise TinyError("Missing search or text argument")
         if words:
             args[key] = " ".join(words)
     elif name in FIXED:
         group, action, spec = FIXED[name]
-        if name in ("def", "at") and words and re.fullmatch(r"\d+:\d+", words[-1]):
+        if (
+            name in ("def", "at", "read")
+            and words
+            and re.fullmatch(r"\d+:\d+", words[-1])
+        ):
             args["start"], args["end"] = map(int, words.pop().split(":"))
         fields = spec.split()
         if not sum(not f.endswith("?") for f in fields) <= len(words) <= len(fields):

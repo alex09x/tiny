@@ -50,11 +50,13 @@ class WorkingSet:
     def size(self):
         return sum(len(e.message["content"]) for e in self.entries.values())
 
-    def admit(self, entry, limit):
+    def admit(self, entry, limit, *, focused=False):
         # Only explicit context operations may replace a previously sent result.
         available = self.budget - self.size()
         entry.replace(entry.original, "full")
-        cap = min(limit or 6000, max(480, available))
+        # Keep a short follow-up window useful after a broad lookup has
+        # exhausted the soft budget. Never evict an earlier response for it.
+        cap = limit or min(6000, max(2400 if focused else 480, available))
         if len(entry.message["content"]) > cap:
             entry.replace(entry.original, "excerpt")
             entry.message["content"] = (
@@ -145,7 +147,14 @@ class WorkingSet:
                 label = f"{rid} turn {turn} {group}.{args['action']}"
                 self.seen[key] = rid
                 entry = Entry(label, message, data)
-                self.admit(entry, call.get("_cap"))
+                focused = (
+                    group == "code"
+                    and args.get("action") in ("read", "definition", "location")
+                    and type(args.get("start")) is int
+                    and type(args.get("end")) is int
+                    and 0 <= args["end"] - args["start"] < 24
+                )
+                self.admit(entry, call.get("_cap"), focused=focused)
                 self.entries[rid] = entry
         except (TypeError, KeyError, ValueError, TinyError) as exc:
             why = str(exc) if isinstance(exc, TinyError) else "Invalid tool arguments"

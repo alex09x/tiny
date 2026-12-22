@@ -17,6 +17,7 @@ SERVERS = {"code": ("prod-code", "mcp"), "journal": ("kyb", "journal", "mcp")}
 # Required arguments, optional arguments. Never forward a model-supplied tool name.
 TOOLS = {
     "git": {
+        "paths": ("query", ""),
         "history": ("path", ""),
         "blame": ("path line", ""),
         "show": ("revision", ""),
@@ -32,6 +33,8 @@ TOOLS = {
         "callers": ("symbol", "path"),
         "search": ("query", "path"),
         "files": ("query", "path"),
+        "text": ("query", "path"),
+        "read": ("path", "start end"),
     },
     "journal": {
         "recent": ("", ""),
@@ -116,6 +119,10 @@ def tool_input(root, group, action, args):
             or "~" in data["path"]
         ):
             raise TinyError("Expected a project-relative path")
+        if group == "code" and action == "read":
+            from history import Git
+
+            path = Path(Git(root).resolve_file(str(path)))
         current = root
         for part in path.parts:
             current = current / part
@@ -123,6 +130,8 @@ def tool_input(root, group, action, args):
                 raise TinyError("Cannot inspect hidden paths, flags or links")
         if not current.exists():
             raise TinyError("No such project path")
+        if group == "code" and action == "read" and not current.is_file():
+            raise TinyError("Choose one tracked source file")
         if group == "git" and not current.is_file():
             raise TinyError("Choose one tracked file")
         data["path"] = str(path)
@@ -141,6 +150,24 @@ def tool_input(root, group, action, args):
         return "code_definition", data
     if group == "code" and action == "files":
         return "code_search", dict(data, files=True, limit=5)
+    if group == "code" and action == "text":
+        query = data.pop("query")
+        if query.isidentifier():
+            return "code_symbols", dict(data, query=query, limit=10)
+        return "code_grep", dict(data, pattern=query, fixed_strings=True, max_results=8)
+    if group == "code" and action == "read":
+        start = data.get("start", 1)
+        end = data.get("end", start + 99)
+        if not 1 <= end - start + 1 <= 160:
+            raise TinyError(
+                f"Request 1–160 consecutive lines, e.g. {start}:{start + 159}"
+            )
+        middle = (start + end) // 2
+        return "code_source", {
+            "path": data["path"],
+            "line": middle,
+            "context": end - middle,
+        }
     return f"{group}_{action}", data
 
 
@@ -234,6 +261,8 @@ class Server:
 
     def call(self, action, args):
         name, params = tool_input(self.root, self.group, action, args)
+        if name == "code_source":
+            return self.read_lines(params, args)
         detail = params.pop("detail", "full")
         if detail not in ("signature", "full") or (
             detail == "signature" and ("start" in params or "end" in params)
@@ -288,6 +317,37 @@ class Server:
             text = "\n".join(selected)
         # Count local matches before shortening a long JSON response for display.
         return text if self.group == "journal" else preview(text)
+
+    def read_lines(self, params, args):
+        start = args.get("start", 1)
+        end = args.get("end", start + 99)
+        self.start()
+        if "code_source" not in self.names:
+            raise TinyError("This prod-code version lacks code_source")
+        result = self.request(
+            "tools/call", {"name": "code_source", "arguments": params}
+        )
+        if result.get("isError"):
+            raise TinyError(
+                "Source range unavailable. Check the path and line numbers."
+            )
+        lines = []
+        for item in result["content"]:
+            if item["type"] != "text":
+                continue
+            for line in item["text"].splitlines():
+                num, sep, code = line.partition("|")
+                num = num.strip().lstrip(">").strip()
+                if (
+                    sep
+                    and num.isdecimal()
+                    and start <= int(num) <= end
+                    and code.strip()
+                ):
+                    lines.append(num + " " + code.rstrip())
+        if not lines:
+            raise TinyError("No source in that range. Check the path and line numbers.")
+        return preview(params["path"] + "\n" + "\n".join(lines))
 
     def close(self):
         for peer in self.peers.values():

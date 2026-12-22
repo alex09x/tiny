@@ -22,6 +22,9 @@ tiny tools journal
 tiny kyb context --topic review
 tiny code outline src
 tiny code files main.py
+tiny git paths 'settings config'
+tiny code read agent.py --start 100 --end 125
+tiny code text 'HTTP responses'
 tiny code definition main --path src/main.py
 tiny code definition main --path src/main.py --detail signature
 tiny journal recent
@@ -86,6 +89,7 @@ model, key, session or journal write:
 
 ```sh
 tiny run 'symbols Proxy' 'sig ask agent.py' 'outline working.py @500' 'callers invoke' 'sig ask agent.py'
+tiny run 'paths agent dispatch' 'read working.py 35:65' 'read agent.py 100:130 @1800'
 ```
 
 The parser only maps documented commands to existing operations. Quoting
@@ -95,7 +99,8 @@ lines per model turn and 8,192 characters per packet. Bad lines are reported
 alongside successful siblings. Each packet gets one tool response, with
 numbered, individually managed results. `@N` limits a result to 120–6,000
 characters. `restore r1` brings back the stored result within the original
-source tool's own limits. Near the soft context limit, compact mode shortens
+source tool's own limits. A cap works at either end of a line, e.g.
+`@800 read agent.py 35:65`. Near the soft context limit, compact mode shortens
 new excerpts before insertion to preserve earlier cached messages. Explicit
 context edits can still invalidate the prefix.
 
@@ -113,7 +118,8 @@ does not guarantee fewer reads, tokens or cache writes.
 ## How Tiny chooses a source
 
 The model chooses tools during `ask`. In standard mode `tiny tools` prints the initial system prompt
-and the three model-facing descriptions for code, git and tools. Edit `prompt.md` and the guides
+and the three model-facing descriptions for code, git and tools. Edit
+`prompt.md` for standard mode, `prompt-compact.md` for compact mode and the guides
 in `tools/` in Tiny's own installation. On the next invocation the CLI fills in
 operation signatures from `bridge.py`. Arguments in brackets are optional.
 An inspected project cannot supply its own guides or enable additional tools.
@@ -191,14 +197,26 @@ During a question, Tiny reuses identical tool results. The model can list,
 pin, drop, summarize or restore them using `context`. Both modes shorten
 incoming results near the 48,000-character soft budget. Previously sent
 messages stay unchanged until an explicit context operation. A new result
-keeps up to 480 characters if the budget is exhausted, unless a lower limit
-was requested. Restored results may exceed that budget. Original results
+keeps up to 480 characters if the budget is exhausted. A targeted window
+of at most 24 lines keeps up to 2,400 characters. An explicit `@N` takes
+precedence within the source preview limit. These excerpts and restored
+results may exceed the soft budget. Original results
 remain in process memory until the current question ends. A large function
 can be read in slices with `tiny code definition SYMBOL --path FILE --start 80 --end 120`.
 Use `--detail signature` for just the declaration from the numbered response.
 This is a local, best-effort excerpt of up to 16 lines and 1,200 characters.
 Use `--detail full` (default) or a line range to verify behavior.
 Answers go to stdout. Progress, traces and local journal excerpts go to stderr.
+
+For unknown code, use `paths` to filter tracked filenames by one or more
+fragments. Use `read PATH START:END` for a numbered excerpt through
+prod-code's existing `code_source` tool (1–100 by default, maximum 160
+lines). Specify the path from the project root or a unique filename suffix.
+Tiny lists candidates if the suffix is ambiguous. The range keeps original
+line numbers and omits blank lines. Hidden, untracked and linked files
+are excluded. Use `text PHRASE` for literal message or configuration
+fragments through the fixed-string search in prod-code. A single identifier
+goes to symbol lookup, and repeated lookups use the same cache key.
 
 The model selects individual operations. Up to four independent reads run
 concurrently. Results return in request order. Identical failures are reused
