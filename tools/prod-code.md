@@ -7,6 +7,13 @@ Choose separate calls. Start with an identifier or concept. From the results tak
 - definition — Read an implementation, e.g. ProjectDb::work_claim. Use a file path without :line. Choose detail=signature for a declaration only, or full (default) with optional absolute start and end lines. Use full or a range to confirm behavior.
 - references — Find uses of a type, field or function.
 - callers — Find functions calling a specific function.
+- callees — List outgoing calls and their locations.
+- slice — Read a definition with its direct dependencies within a byte limit.
+- workflow — Fetch a definition and its callers together. Accepts only a symbol.
+- implementations — List concrete implementations.
+- supertypes — Follow the type hierarchy upward.
+- type_at — Resolve a type at a path, line and column.
+- structural_search — Match a syntax pattern within a project path.
 - files — Find filenames, paths or literal phrases. Use the filename alone if known. Check file constants via outline then definition.
 - text — Match an exact configuration value, error message or SQL fragment. A single identifier selects symbol lookup.
 - search — Find declarations by concept. Use a narrow path and short query, then follow definitions and references instead of repeating broad searches.

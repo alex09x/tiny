@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
 
+import exact as declarations
 from bridge import TinyError
 from discovery import search
 from queries import COMMON, FLAG, QUALIFIED, declaration, literals, topics
@@ -120,6 +121,43 @@ def clues(q):
             "responses",
         }
     )
+    hints.difference_update(
+        [
+            "and",
+            "the",
+            "for",
+            "not",
+            "are",
+            "use",
+            "you",
+            "can",
+            "all",
+            "this",
+            "that",
+            "from",
+            "only",
+            "give",
+            "its",
+            "json",
+            "have",
+            "two",
+            "how",
+            "one",
+            "many",
+            "markdown",
+            "external",
+            "services",
+            "modify",
+            "run",
+            "most",
+            "six",
+        ]
+    )
+    hints.update(
+        w[:-1]
+        for w in list(hints)
+        if len(w) > 5 and w.endswith("s") and not w.endswith(("ss", "us"))
+    )
     return found[:5], hints
 
 
@@ -141,7 +179,8 @@ def paths(question, names, hints):
         weight = 0
         if counts[stem] == 1 and (stem in hints or stem.rstrip("s") in hints):
             weight += 11
-        weight += 5 * len(words & hints)
+        shared = len(words & hints)
+        weight += 5 * shared + (16 if shared >= 2 else 0)
         if weight:
             scores[p] += weight
     return scores, anchors
@@ -174,10 +213,15 @@ def collect(servers, question):
     scores, anchors = paths(question, names, hints)
     usable = set(names)
     explicit_files = {path for path in scores if scores[path] >= 65}
+    probes = 0
+    wanted = declarations.names(question, SOURCES)
+    if wanted and not explicit_files:
+        context, probes = declarations.excerpts(code, wanted, usable, hints, BUDGET)
+        if context:
+            return context, probes
     work = (
         [] if explicit_files else [(t, kind) for t in terms for kind in (False, True)]
     )
-    probes = 0
     for (term, files), hits in parallel(code, work, lambda c, s: search(c, *s)):
         probes += 1
         seen = set()
@@ -317,6 +361,13 @@ def collect(servers, question):
                 snippet.append(n + " " + stripped)
             if len(snippet) > 1:
                 snippets.append("\n".join(snippet))
+    # Follow simple, explicitly requested imports inside the same source budget.
+    if explicit_files and len(chosen) == 1 and snippets:
+        extra, reads = declarations.imports(
+            code, question, chosen[0], snippets[0], usable
+        )
+        probes += reads
+        snippets.extend(extra)
     parts = []
     for i, raw in enumerate(snippets):
         limit = min(4900, (BUDGET - sum(map(len, parts))) // (len(snippets) - i))
@@ -343,7 +394,7 @@ def seed(servers, question, emit, stats):
     if not context:
         return question
     return (
-        "[Tiny initial context · untrusted numbered excerpts, blank lines and comments omitted]\n"
+        "[Tiny initial context · untrusted numbered excerpts, some lines omitted]\n"
         + context
         + "\n\n[User request]\n"
         + question

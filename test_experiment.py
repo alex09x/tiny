@@ -111,7 +111,7 @@ class Experiment(unittest.TestCase):
         ]
         lines = []
         stats = {}
-        ask({}, proxy, "q", 2, lines.append, live=True, stats=stats)
+        ask({}, proxy, "q", 2, lines.append, live=True, stats=stats, fast=False)
         self.assertIn("open: retry", proxy.complete.call_args.args[0][-1]["content"])
         self.assertIn("cache", str(lines))
         self.assertEqual(
@@ -147,7 +147,7 @@ class Experiment(unittest.TestCase):
             reply(action("journal", "note", text="stable decision")),
             reply(answer="reply"),
         ]
-        ask({}, proxy, "original", 2, lambda _: None, writer=writer)
+        ask({}, proxy, "original", 2, lambda _: None, writer=writer, fast=False)
         run.assert_not_called()
         self.assertTrue(writer.commit("abcd", "original", "reply"))
         self.assertEqual(run.call_args.args[0], ["/trusted/kyb", "journal", "import"])

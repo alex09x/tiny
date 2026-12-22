@@ -135,7 +135,16 @@ class CacheReportTest(unittest.TestCase):
         code.call.return_value = "x" * 6000
         data = {}
         lines = []
-        ask({"code": code}, proxy, "test", 4, lines.append, live=True, stats=data)
+        ask(
+            {"code": code},
+            proxy,
+            "test",
+            4,
+            lines.append,
+            live=True,
+            stats=data,
+            fast=False,
+        )
         self.assertEqual(len(messages), 4)
         for older, newer in pairwise(messages):
             self.assertEqual(older, newer[: len(older)])

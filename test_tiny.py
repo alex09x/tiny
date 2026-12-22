@@ -83,7 +83,9 @@ class TinyTest(unittest.TestCase):
         journal = Mock()
         journal.call.return_value = '[{"first_prompt":"private-text"}]'
         terminal = []
-        answer = ask({"journal": journal}, proxy, "question", 3, terminal.append)
+        answer = ask(
+            {"journal": journal}, proxy, "question", 3, terminal.append, fast=False
+        )
         history = json.dumps(proxy.complete.call_args.args[0])
         self.assertIn("private-text", str(terminal))
         self.assertNotIn("private-text", history)
@@ -188,7 +190,7 @@ class TinyTest(unittest.TestCase):
         code = Mock(root=self.root)
         code.call.return_value = str(self.root) + "/main.py"
         with self.assertRaises(TinyError):
-            ask({"code": code}, proxy, "question", 2, lambda s: None)
+            ask({"code": code}, proxy, "question", 2, lambda s: None, fast=False)
         self.assertEqual(proxy.complete.call_count, 2)
         self.assertEqual(code.call.call_count, 1)
         self.assertNotIn(str(self.root), json.dumps(proxy.complete.call_args.args[0]))

@@ -101,7 +101,7 @@ class DialogTest(unittest.TestCase):
         code = Mock(root=self.root)
         code.call.return_value = "source evidence"
         self.assertEqual(
-            ask({"code": code}, proxy, "why", 2, lambda _: None), "verified"
+            ask({"code": code}, proxy, "why", 2, lambda _: None, fast=False), "verified"
         )
         first, last = [c.args[1] for c in proxy.request.call_args_list]
         self.assertEqual(first["model"], DEFAULT_MODEL)
@@ -135,7 +135,7 @@ class DialogTest(unittest.TestCase):
             reply(same, grant),
             reply(answer="answer"),
         ]
-        ask({"code": code}, proxy, "why", 2, lambda _: None, extra=1)
+        ask({"code": code}, proxy, "why", 2, lambda _: None, extra=1, fast=False)
         code.call.assert_called_once()
         packet = proxy.complete.call_args.args[0]
         text = str(packet)

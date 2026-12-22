@@ -13,7 +13,6 @@ from pathlib import Path
 
 from batch import batch
 from bridge import TinyError
-from dispatcher import OPTIONAL
 
 LIMIT = 16
 SIZE = 8192
@@ -34,6 +33,13 @@ FIXED = {
     "symbols": ("code", "symbols", "query path?"),
     "refs": ("code", "references", "symbol path?"),
     "callers": ("code", "callers", "symbol path?"),
+    "callees": ("code", "callees", "symbol path?"),
+    "impls": ("code", "implementations", "symbol path?"),
+    "parents": ("code", "supertypes", "symbol path?"),
+    "type": ("code", "type_at", "path line character"),
+    "ast": ("code", "structural_search", "path pattern"),
+    "slice": ("code", "slice", "symbol path?"),
+    "trace": ("code", "workflow", "symbol"),
     "def": ("code", "definition", "symbol path?"),
     "sig": ("code", "definition", "symbol path?"),
     "at": ("code", "location", "path line character"),
@@ -51,6 +57,12 @@ FIXED = {
     "restore": ("context", "restore", "id"),
 }
 HELP = {
+    "code": (
+        "def NAME [FILE] for exact definitions, sig for signatures. "
+        "refs, callers, callees, impls, parents and slice take NAME [FILE]. "
+        "slice includes direct dependencies. trace NAME returns body and callers. "
+        "type FILE LINE COLUMN. ast PATH 'PATTERN' uses structural syntax matching."
+    ),
     "journal": "recent; search TEXT; why PATH LINE; digest SESSION; events SESSION [START END]. Only the user sees local excerpts.",
     "kyb": "kyb [ENGLISH TOPIC] reads documented facts and lessons scoped to this checkout.",
     "context": "list; pin ID; drop ID; restore ID; summarize ID TEXT; checklist TEXT; extend REASON (only with reserve). IDs look like r1.",
@@ -115,8 +127,8 @@ def parse(line):
         raise TinyError("Result cap must be 120–6000")
     args = {}
     if name == "help":
-        if len(words) != 1 or words[0] not in OPTIONAL:
-            raise TinyError("Use help journal, help kyb or help context")
+        if len(words) != 1 or words[0] not in HELP:
+            raise TinyError("Use help code, help journal, help kyb or help context")
         return "tools", {"action": "describe", "group": words[0]}, cap
     if name == "summarize" and len(words) > 1:
         return (

@@ -90,7 +90,7 @@ class FastTest(unittest.TestCase):
         self.assertGreaterEqual(self.code.call.call_args.args[1]["end"], 42)
 
     @patch("agent.credential", return_value="fixture")
-    def test_only_fast_performs_prefetch_and_sends_effort(self, _):
+    def test_default_performs_prefetch_and_sends_effort(self, _):
         proxy = Proxy()
         proxy.request = Mock(return_value=reply(answer="checked"))
         with patch(
@@ -103,7 +103,6 @@ class FastTest(unittest.TestCase):
                 "Inspect api.py",
                 3,
                 lambda _: None,
-                fast=True,
                 stats=stats,
             )
             packet = proxy.request.call_args.args[1]
@@ -114,7 +113,7 @@ class FastTest(unittest.TestCase):
             self.assertIn("initial context", stats["input_estimate"])
             self.assertEqual(len(stats["turn_times"]), 1)
             self.assertEqual(stats["turns"], 1)
-            ask(self.clients, proxy, "again", 3, lambda _: None)
+            ask(self.clients, proxy, "again", 3, lambda _: None, fast=False)
             packet = proxy.request.call_args.args[1]
             self.assertNotIn("reasoning_effort", packet)
             self.assertNotIn("return 42", str(packet))

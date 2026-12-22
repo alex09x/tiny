@@ -31,6 +31,13 @@ TOOLS = {
         "location": ("path line character", "detail start end"),
         "references": ("symbol", "path"),
         "callers": ("symbol", "path"),
+        "callees": ("symbol", "path"),
+        "implementations": ("symbol", "path"),
+        "supertypes": ("symbol", "path"),
+        "type_at": ("path line character", ""),
+        "structural_search": ("path pattern", ""),
+        "slice": ("symbol", "path"),
+        "workflow": ("symbol", ""),
         "search": ("query", "path"),
         "files": ("query", "path"),
         "text": ("query", "path"),
@@ -150,6 +157,13 @@ def tool_input(root, group, action, args):
         return "code_definition", data
     if group == "code" and action == "files":
         return "code_search", dict(data, files=True, limit=5)
+    if group == "code" and action == "workflow":
+        # No caller-supplied steps, previews, verification, or writes.
+        data.update(include=["body", "callers"], max_bytes=4096, timeout_ms=3500)
+    if group == "code" and action == "slice":
+        data.update(depth=1, max_bytes=3200)
+    if group == "code" and action in ("callers", "callees"):
+        data.update(depth=1, budget_secs=3)
     if group == "code" and action == "text":
         query = data.pop("query")
         if query.isidentifier():
@@ -263,6 +277,8 @@ class Server:
 
     def call(self, action, args):
         name, params = tool_input(self.root, self.group, action, args)
+        if self.quick and name in ("code_references", "code_definition"):
+            params["budget_ms"] = 1600
         if name == "code_symbols" and self.quick:
             from discovery import symbols
 
@@ -284,6 +300,8 @@ class Server:
             raise TinyError(f"MCP server does not offer {name}")
         result = self.request("tools/call", {"name": name, "arguments": params})
         text = "\n".join(x["text"] for x in result["content"] if x["type"] == "text")
+        if self.group == "code":
+            text = text.replace(self.root.as_uri() + "/", "")
         if name == "code_search" and not result.get("isError"):
             import re
 

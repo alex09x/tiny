@@ -38,8 +38,8 @@ tiny ask --live 'Trace a decision from Git history to the current code.'
 tiny models
 tiny ask --trace 'Where is a retry scheduled? Cite the relevant code.'
 tiny ask --tokens 'Which tool selects the review model?'
-tiny ask --compact --trace 'Trace how a model request times out.'
-tiny ask --fast --tokens 'How does WorkingSet.handle in working.py handle duplicate lookups?'
+tiny ask --trace 'Trace how a model request times out.'
+tiny ask --tokens 'How does WorkingSet.handle in working.py handle duplicate lookups?'
 tiny ask --continue 'What happens if the model is unavailable?'
 tiny ask --no-save --steps 6 --extra-steps 3 'Trace how a candidate reaches review.'
 ```
@@ -77,40 +77,47 @@ Use `tiny journal recent` and `tiny journal digest tiny-SESSION_ID` to inspect
 entries. Treat notes as unverified, model-written evidence. A note or answer
 can contain sensitive project information. Use `--no-save` for sensitive work.
 
-## Fast mode
+## Initial code lookup
 
-`tiny --fast` starts a conversation. `tiny ask --fast '...'` asks one question.
-Use this mode for code questions in a checkout approved for your model provider.
-It includes Compact. Standard mode and `--compact` still wait for the model to
-choose its reads.
+`tiny` starts a conversation. `tiny ask '...'` asks one question.
+Use a checkout approved for your model provider. Tiny can include selected
+source in the first request. This also applies to benchmarks and resumed chats.
 
-Fast mode looks for filenames, identifiers, CLI flags and named features in
+Tiny looks for filenames, identifiers, CLI flags and named features in
 the question. Before the first model request it can use Git and the existing
 prod-code index to select up to four tracked files and send up to 8,400 characters
 of numbered excerpts and locations. These extra reads run in groups of up to
-four. The excerpts omit comments, blank lines and some indentation. Use a
+four. The excerpts can omit comments, blank lines and indentation. Use a
 normal read to verify detailed behavior. The file selection is heuristic and may
 miss the right code. There is no automatic journal or shared KYB lookup.
 With just one allowed turn, Tiny sends no tools or initial excerpts.
 
-During Fast mode, `symbols` uses ranked index matches. For exhaustive review,
+For named constants Tiny tries structural declaration matches and includes
+up to two small examples of each constant in use. For qualified
+methods it checks the full name against the index. A missing or stale match
+falls back to ranked search. For a question about imports in one named Python
+file it can also read up to two directly imported, tracked project modules.
+It never executes the imports.
+
+In a conversation `symbols` uses ranked index matches. For exhaustive review,
 use the standard analyzer-backed command `tiny code symbols NAME` and inspect
-the references. Fast mode requests low reasoning effort for the default Sonnet
-5.6 route. A gateway may map this setting differently. All other models keep
-their provider defaults. See `tiny --fast tools` for the shorter instructions.
+the references. Tiny requests low reasoning effort for the default Sonnet 5.6
+route and for pinned `claude-opus-5-6` and `claude-haiku-5-5` routes. The
+gateway controls how this setting maps to each model.
 
 Use `--trace` or `--tokens` to see wall time split between initial lookups,
 the model round trips (including proxy and network), and subsequent tool
 batches. Concurrent tool times overlap. The summary counts a batch only once.
-`tiny bench --fast --json` reports these phases in milliseconds, individual
+`tiny bench --json` reports these phases in milliseconds, individual
 turn times, and initial read counts separately from model-requested lookups.
 
-## Experimental single-tool mode
+## Batched reads
 
-Start with `tiny --compact`, add `--compact` to `tiny ask`, or use
-`tiny bench --compact --json` for a comparison. Run `tiny --compact tools`
-to see the model-facing prompt and the single `run` schema. The standard
-mode stays available without flags.
+Run `tiny tools` to see the model-facing prompt and the single `run` schema.
+Run `tiny run 'help code'` for additional navigation commands. Try
+`tiny run 'slice WorkingSet.handle' 'callees WorkingSet.handle'` inside Tiny.
+`trace NAME` uses a fixed read-only prod-code workflow for a definition
+and its callers. The model cannot supply workflow steps.
 
 The model sends one string with newline-separated Tiny commands. For
 example, from the Tiny checkout you can try the same parser without a
@@ -129,7 +136,10 @@ alongside successful siblings. Each packet gets one tool response, with
 numbered, individually managed results. `@N` limits a result to 120–6,000
 characters. `restore r1` brings back the stored result within the original
 source tool's own limits. A cap works at either end of a line, e.g.
-`@800 read agent.py 35:65`. Near the soft context limit, compact mode shortens
+`@800 read agent.py 35:65`. For broad reads with Opus 5.6, Tiny can return
+numbered passages around identifiers in the question. It marks these as
+excerpts. Use `restore r1` with the corresponding result ID for the original.
+Near the soft context limit, Tiny shortens
 new excerpts before insertion to preserve earlier cached messages. Explicit
 context edits can still invalidate the prefix.
 
@@ -146,19 +156,15 @@ does not guarantee fewer reads, tokens or cache writes.
 
 ## How Tiny chooses a source
 
-The model chooses tools during `ask`. In standard mode `tiny tools` prints the initial system prompt
-and the three model-facing descriptions for code, git and tools. Edit
-`prompt.md` for standard mode, `prompt-compact.md` for compact mode and the guides
-in `tools/` in Tiny's own installation. On the next invocation the CLI fills in
-operation signatures from `bridge.py`. Arguments in brackets are optional.
+The model can request more evidence during `ask`. The active system prompt
+and tool guide are `prompt-fast.md` and `tools/run-fast.md` in Tiny's own
+installation. The command parser and short help texts live in `compact.py`.
+The allowlist in `bridge.py` checks operation arguments.
 An inspected project cannot supply its own guides or enable additional tools.
 
-The model can request the complete journal, kyb or context guide with
-`tools(action="describe", group="journal")`. It can call a known operation
-directly with `tools(action="call", group="journal", args={"action":"recent"})`.
-Both forms preserve the same provider schema list and the original permission
-checks. To inspect a deferred guide, run `tiny tools journal`, `tiny tools kyb`
-or `tiny tools context`.
+The model can request `help code`, `help journal`, `help kyb` or `help context`
+without changing the tool schema. To inspect a full guide, run `tiny tools code`,
+`tiny tools journal`, `tiny tools kyb` or `tiny tools context`.
 
 Use code for current behavior, journal for the history of a change and KYB
 for documented decisions. Direct CLI queries select the source explicitly.
@@ -170,7 +176,7 @@ for documented decisions. Direct CLI queries select the source explicitly.
 - `ask` sends your question, selected source and Git excerpts and requested project KYB entries through the local CLIProxyAPI
   endpoint at `127.0.0.1:8317/v1`. The proxy can forward them to a hosted model.
   Keep secrets out of questions and only use projects approved for that provider.
-  With `--fast`, source excerpts may be sent even when the model does not ask
+  By default, source excerpts may be sent even when the model does not ask
   for them. `--no-save` only controls persistence. It does not disable network calls.
 - The KYB client receives the Git root and an optional topic. Tiny requires an
   isolated response for that workspace. It selects project-tagged facts and

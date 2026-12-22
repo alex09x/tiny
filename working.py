@@ -35,7 +35,8 @@ class Entry:
 
 
 class WorkingSet:
-    def __init__(self, steps, extra=0, budget=48000):
+    def __init__(self, steps, extra=0, budget=48000, *, terms=()):
+        self.terms = terms
         self.steps = steps
         self.extra = extra
         self.budget = budget
@@ -57,6 +58,19 @@ class WorkingSet:
         # Keep a short follow-up window useful after a broad lookup has
         # exhausted the soft budget. Never evict an earlier response for it.
         cap = limit or min(6000, max(2400 if focused else 480, available))
+        if (
+            self.terms
+            and not limit
+            and not focused
+            and entry.label.endswith("code.read")
+        ):
+            from exact import focus
+
+            short = focus(entry.original, self.terms)
+            if short and len(short) + 80 <= cap:
+                entry.replace(short, "excerpt")
+                self.trimmed += 1
+                return
         if len(entry.message["content"]) > cap:
             entry.replace(entry.original, "excerpt")
             entry.message["content"] = (

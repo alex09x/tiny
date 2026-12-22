@@ -5,7 +5,6 @@
 
 """Run a local regression suite with fixed short answers. Never save its conversations."""
 
-import argparse
 import json
 import re
 import sys
@@ -22,18 +21,6 @@ QUESTION = "Use the tools to verify the answer in this checkout. Return exactly 
 def configure(commands):
     cli = commands.add_parser(
         "bench", help="score project questions with fixed answers"
-    )
-    cli.add_argument(
-        "--fast",
-        action="store_true",
-        default=argparse.SUPPRESS,
-        help="use bounded initial source lookups",
-    )
-    cli.add_argument(
-        "--compact",
-        action="store_true",
-        default=argparse.SUPPRESS,
-        help="use the run tool",
     )
     cli.add_argument(
         "--list", action="store_true", help="show questions without model requests"
@@ -67,7 +54,7 @@ def matches(reply, expected, source):
     return value.strip() == expected and path == source
 
 
-def trial(model, servers, case, steps, compact=False, fast=False):
+def trial(model, servers, case, steps):
     key, q, expected, source = case
     stats = {"tokens": 0, "cached": 0, "tools": 0, "turns": 0, "input": 0}
     start = time.monotonic()
@@ -81,8 +68,6 @@ def trial(model, servers, case, steps, compact=False, fast=False):
             steps,
             lambda _: None,
             stats=stats,
-            compact=compact,
-            fast=fast,
         )
     except (TinyError, OSError, KeyError, TypeError, ValueError) as exc:
         error = (
@@ -157,7 +142,7 @@ def run(root, servers, args):
     for model in models:
         group = []
         for case in cases:
-            row = trial(model, servers, case, args.steps, args.compact, args.fast)
+            row = trial(model, servers, case, args.steps)
             group.append(row)
             results.append(row)
             status = row["error"] or ("pass" if row["pass"] else "miss")
@@ -170,8 +155,7 @@ def run(root, servers, args):
         print(
             json.dumps(
                 {
-                    "compact": args.compact or args.fast,
-                    "fast": args.fast,
+                    "protocol": "run",
                     "results": results,
                     "summary": totals,
                 },

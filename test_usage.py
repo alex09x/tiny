@@ -59,7 +59,7 @@ class TokenBudget(unittest.TestCase):
             ),
             reply(answer="done"),
         ]
-        ask({}, proxy, "q", 3, lambda _: None, writer=writer)
+        ask({}, proxy, "q", 3, lambda _: None, writer=writer, fast=False)
         self.assertIn("note(text)", str(proxy.complete.call_args))
         self.assertEqual(writer.note, "verified fact")
 
@@ -86,6 +86,7 @@ class TokenBudget(unittest.TestCase):
                 "history",
                 3,
                 emit.append,
+                fast=False,
                 stats=stats,
                 breakdown=True,
             ),
@@ -135,7 +136,7 @@ class TokenBudget(unittest.TestCase):
         writer = JournalWriter(Path.cwd(), "off")
         proxy = Mock()
         proxy.complete.side_effect = [reply(*bad), reply(answer="done")]
-        ask({}, proxy, "q", 2, lambda _: None, writer=writer)
+        ask({}, proxy, "q", 2, lambda _: None, writer=writer, fast=False)
         self.assertIsNone(writer.note)
         results = [
             m["content"]
@@ -166,7 +167,7 @@ class TokenBudget(unittest.TestCase):
         ]
         kb = Mock(root=Path.cwd())
         kb.call.return_value = "allowed decision"
-        ask({"kyb": kb}, proxy, "q", 2, lambda _: None)
+        ask({"kyb": kb}, proxy, "q", 2, lambda _: None, fast=False)
         kb.call.assert_called_once_with("context", {"topic": "review"})
         self.assertIn("Current checklist: check source", str(proxy.complete.call_args))
         self.assertIn("allowed decision", str(proxy.complete.call_args))

@@ -62,6 +62,16 @@ def search(client, term, files=False, path=None):
 
 def symbols(client, args):
     query = args["query"]
+    if query.isupper() and query.isidentifier() and not args.get("path"):
+        from exact import UPPER, excerpts
+        from history import Git
+        from prefetch import source
+
+        if UPPER.fullmatch(query):
+            usable = {p for p in Git(client.root).tracked() if source(p)}
+            found, _ = excerpts(client, [query], usable, set(), 2400)
+            if found:
+                return found
     key = query.replace("::", ".").casefold()
     results = search(client, query, path=args.get("path"))
     matches = [m for m in results if m.describes(key)]

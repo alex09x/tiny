@@ -32,10 +32,11 @@ GUIDES = {
     "context": "context.md",
 }
 DEFAULT_MODEL = "claude-sonnet-5-6"
+LOCAL_CLAUDE = {DEFAULT_MODEL, "claude-opus-5-6", "claude-haiku-5-5"}
 
 
 def supported(model):
-    return model == DEFAULT_MODEL or model.startswith("pi/")
+    return model in LOCAL_CLAUDE or model.startswith("pi/")
 
 
 def system_prompt(compact=False, fast=False):
@@ -169,7 +170,7 @@ class Proxy:
 
     def turn(self, messages, *, final=False):
         body = {"model": self.model, "messages": messages, "stream": False}
-        if self.fast and self.model == DEFAULT_MODEL:
+        if self.fast and self.model in LOCAL_CLAUDE:
             body["reasoning_effort"] = "low"
         # A single answer-only call has no prefix to preserve.
         if not final or any(m["role"] == "tool" for m in messages):
@@ -230,9 +231,13 @@ def ask(
     live=False,
     breakdown=False,
     compact=False,
-    fast=False,
+    fast=True,
 ):
     clock = Timings()
+    # Sonnet needed more follow-up reads with excerpts. Keep its full windows.
+    terms = []
+    if fast and steps > 1 and proxy.model == "claude-opus-5-6":
+        terms = prefetch.clues(question)[0]
     compact = compact or fast
     if isinstance(servers.get("code"), Server):
         servers["code"].quick = fast
@@ -244,7 +249,7 @@ def ask(
         *history,
         {"role": "user", "content": question},
     ]
-    work = WorkingSet(steps, extra)
+    work = WorkingSet(steps, extra, terms=terms)
     accounting = Usage(len(history))
     proxy.notes = writer is not None and writer.mode == "note"
     proxy.fast = fast
