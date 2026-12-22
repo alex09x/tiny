@@ -1,0 +1,199 @@
+# Tiny — experimental code and journal harness
+# Copyright (c) Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+
+"""A small, closed set of read operations over two local MCP servers."""
+
+import json
+import os
+import select
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+SERVERS = {"code": ("prod-code", "mcp"), "journal": ("kyb", "journal", "mcp")}
+# Required arguments, optional arguments. Never forward a model-supplied tool name.
+TOOLS = {
+    "code": {
+        "outline": ("path", ""),
+        "symbols": ("query", "path"),
+        "definition": ("symbol", "path"),
+        "references": ("symbol", "path"),
+        "callers": ("symbol", "path"),
+        "search": ("query", "path"),
+    },
+    "journal": {
+        "recent": ("", ""),
+        "search": ("q", ""),
+        "why": ("path line", ""),
+        "digest": ("session", ""),
+        "show": ("session", "start end"),
+    },
+}
+
+
+class TinyError(Exception):
+    pass
+
+
+def clean(text):
+    return "".join(c for c in text if c.isprintable() or c in "\n\t")
+
+
+def tool_input(root, group, action, args):
+    if not isinstance(group, str) or not isinstance(action, str):
+        raise TinyError("Invalid tool name")
+    spec = TOOLS.get(group, {}).get(action)
+    if spec is None or not isinstance(args, dict):
+        raise TinyError("Unknown tool or invalid arguments")
+    required, allowed = (set(fields.split()) for fields in spec)
+    if not required <= args.keys() <= (required | allowed):
+        raise TinyError("Check required and optional arguments")
+    data = dict(args)
+    for k, v in data.items():
+        if k in ("line", "start", "end"):
+            if type(v) is not int or not 1 <= v <= 10_000_000:
+                raise TinyError("Expected a positive integer")
+        elif (
+            not isinstance(v, str)
+            or not v.strip()
+            or len(v) > 500
+            or not v.isprintable()
+        ):
+            raise TinyError("Expected a short, single-line string")
+    if "path" in data:
+        path = Path(data["path"])
+        if (
+            path.is_absolute()
+            or ".." in path.parts
+            or "\\" in data["path"]
+            or "~" in data["path"]
+        ):
+            raise TinyError("Expected a project-relative path")
+        current = root
+        for part in path.parts:
+            current = current / part
+            if part.startswith((".", "-")) or current.is_symlink():
+                raise TinyError("Cannot inspect hidden paths, flags or links")
+        if not current.exists():
+            raise TinyError("No such project path")
+        data["path"] = str(path)
+    if "session" in data and (
+        data["session"].startswith((".", "-"))
+        or any(c in data["session"] for c in "/\\\0")
+    ):
+        raise TinyError("Expected a session ID")
+    if group == "journal" and action in ("search", "recent"):
+        data["limit"] = 5
+    if group == "code" and action in ("symbols", "search", "references"):
+        data["limit"] = 10
+    if action == "outline":
+        data.update(max_items=60, max_bytes=6000)
+    return f"{group}_{action}", data
+
+
+class Server:
+    def __init__(self, root, group):
+        self.root = root
+        self.group = group
+        self.process = None
+        self.pending = b""
+        self.counter = 0
+
+    def start(self):
+        if self.process:
+            return
+        command, *args = SERVERS[self.group]
+        # Do not search the target repository for executables.
+        paths = os.pathsep.join(
+            p
+            for p in os.get_exec_path()
+            if os.path.isabs(p) and not Path(p).resolve().is_relative_to(self.root)
+        )
+        exe = shutil.which(command, path=paths)
+        if not exe or Path(exe).resolve().is_relative_to(self.root):
+            raise TinyError(f"Missing trusted {command} on PATH")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TINY_")}
+        env["PATH"] = paths
+        self.process = subprocess.Popen(
+            [exe, *args],
+            cwd=self.root,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+        self.request(
+            "initialize",
+            {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "tiny", "version": "0.1"},
+            },
+        )
+        self.write({"method": "notifications/initialized", "params": {}})
+        self.names = {t["name"] for t in self.request("tools/list", {})["tools"]}
+
+    def write(self, packet):
+        data = json.dumps({"jsonrpc": "2.0", **packet}).encode() + b"\n"
+        while data:
+            n = self.process.stdin.write(data)
+            if not n:
+                raise TinyError("MCP pipe closed")
+            data = data[n:]
+
+    def request(self, method, params):
+        self.counter += 1
+        self.write({"method": method, "id": self.counter, "params": params})
+        deadline = time.monotonic() + 45
+        while True:
+            while b"\n" not in self.pending:
+                wait = deadline - time.monotonic()
+                if (
+                    wait <= 0
+                    or not select.select([self.process.stdout], [], [], wait)[0]
+                ):
+                    raise TinyError(f"{self.group} MCP timeout")
+                data = os.read(self.process.stdout.fileno(), 65536)
+                if not data or len(self.pending) + len(data) > 4_000_000:
+                    raise TinyError("Closed MCP pipe or oversized reply")
+                self.pending += data
+            line, self.pending = self.pending.split(b"\n", 1)
+            msg = json.loads(line)
+            if "method" in msg or msg.get("id") != self.counter:
+                continue
+            if "error" in msg:
+                raise TinyError(f"{self.group} MCP request failed")
+            return msg["result"]
+
+    def call(self, action, args):
+        name, params = tool_input(self.root, self.group, action, args)
+        self.start()
+        if name not in self.names:
+            raise TinyError(f"MCP server does not offer {name}")
+        result = self.request("tools/call", {"name": name, "arguments": params})
+        if result.get("isError"):
+            raise TinyError(f"{name} failed")
+        text = "\n".join(x["text"] for x in result["content"] if x["type"] == "text")
+        suffix = "\n[truncated]" if len(text) > 6000 else ""
+        return clean(text[:6000]) + suffix
+
+    def close(self):
+        p = self.process
+        if p:
+            p.stdin.close()
+            try:
+                p.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                p.terminate()
+                try:
+                    p.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+            p.stdout.close()
+            self.process = None
+            self.pending = b""

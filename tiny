@@ -1,0 +1,116 @@
+#!/usr/bin/env -S python3 -I
+# Tiny — experimental code and journal harness
+# Copyright (c) Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from agent import Proxy, ask
+from bridge import TOOLS, Server, TinyError, clean
+
+
+def project(directory):
+    # Use the caller's checkout. A linked worktree has a .git file.
+    start = directory.resolve(strict=True)
+    if start.is_dir():
+        for folder in (start, *start.parents):
+            marker = folder / ".git"
+            if marker.is_dir() or marker.is_file():
+                return folder
+    raise TinyError("Run Tiny inside a Git checkout or pass --repo PATH")
+
+
+def parser():
+    cli = argparse.ArgumentParser(
+        prog="tiny",
+        description="Explore the current Git project with prod-code and KYB Journal.",
+    )
+    cli.add_argument(
+        "--repo", type=Path, default=Path.cwd(), help="project or subdirectory"
+    )
+    commands = cli.add_subparsers(dest="command", required=True)
+    commands.add_parser(
+        "doctor", help="check the project and the two MCP servers offline"
+    )
+    commands.add_parser("models", help="list subscription models via the local proxy")
+    run = commands.add_parser("ask", help="ask a question via the local proxy")
+    run.add_argument("question")
+    run.add_argument("--model", default=os.getenv("TINY_MODEL"))
+    run.add_argument("--steps", type=int, choices=range(1, 13), default=6)
+    for group, actions in TOOLS.items():
+        group_cli = commands.add_parser(group, help=f"query {group} without a model")
+        sub = group_cli.add_subparsers(dest="action", required=True)
+        for action, (required, optional) in actions.items():
+            op = sub.add_parser(action)
+            for key in required.split():
+                op.add_argument(key, type=int if key == "line" else str)
+            for key in optional.split():
+                op.add_argument(
+                    "--" + key, type=int if key in ("start", "end") else str
+                )
+    return cli
+
+
+def main():
+    args = parser().parse_args()
+    if args.command == "models":
+        for row in Proxy(None).request("models")["data"]:
+            if row["id"].startswith("pi/"):
+                print(clean(row["id"]))
+        return
+    root = project(args.repo)
+    print(f"Tiny · {clean(str(root))}", file=sys.stderr)
+    servers = {group: Server(root, group) for group in TOOLS}
+    try:
+        if args.command == "doctor":
+            for group, server in servers.items():
+                server.start()
+                expected = {f"{group}_{name}" for name in TOOLS[group]}
+                if expected - server.names:
+                    raise TinyError(f"Missing operations on {group}")
+                print(f"{group} · {len(expected)} operations · OK")
+        elif args.command == "ask":
+            if args.model is not None and not args.model.startswith("pi/"):
+                raise TinyError("Use a pi/ subscription model from tiny models")
+            print(
+                ask(
+                    servers,
+                    Proxy(args.model),
+                    args.question,
+                    args.steps,
+                    lambda text: print(text, file=sys.stderr),
+                )
+            )
+        else:
+            fields = " ".join(TOOLS[args.command][args.action]).split()
+            values = {k: vars(args)[k] for k in fields if vars(args)[k] is not None}
+            print(servers[args.command].call(args.action, values))
+    finally:
+        for server in servers.values():
+            server.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except TinyError as exc:
+        sys.exit(f"tiny: {clean(str(exc))}")
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        IndexError,
+        subprocess.SubprocessError,
+    ) as exc:
+        sys.exit(f"tiny: {type(exc).__name__}. Check the project and run tiny doctor.")
+    except KeyboardInterrupt:
+        sys.exit(130)
