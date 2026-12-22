@@ -55,24 +55,43 @@ def grab(code, args):
     path = tool_input(code.root, "code", "read", params)[1]["path"]
     if "start" not in params or "end" not in params:
         raise TinyError("Use grab FILE START:END")
-    data = call(
-        code,
-        "read",
-        {
-            "path": path,
-            "range": {"start_line": params["start"], "end_line": params["end"]},
-        },
-    )
+    target = {
+        "path": path,
+        "range": {"start_line": params["start"], "end_line": params["end"]},
+    }
+    snapshot = digest(confined(code.root, path))
+    data = call(code, "read", target)
     if (
         data.get("path") != path
         or not data.get("handle")
         or len(data.get("text", "")) > 4800
     ):
         raise TinyError("No complete handle. Choose a smaller range")
+    code.handles[data["handle"]] = (target, snapshot, data["text"])
     return f"Handle {data['handle']}\n{data['text']}"
 
 
-def prepared(code, plan):
+def rebind(code, edit, handles):
+    if "handle" not in edit:
+        return edit
+    saved = handles.get(edit["handle"])
+    if saved is None:
+        raise Rejected("Use grab again in this question")
+    target, snapshot, text = saved
+    path = target["path"]
+    if digest(confined(code.root, path)) != snapshot:
+        raise Rejected("The file differs from the range read. Check local changes.")
+    fresh = call(code, "read", target)
+    if (
+        fresh.get("path") != path
+        or fresh.get("text") != text
+        or not fresh.get("handle")
+    ):
+        raise Rejected("The selected range changed. Use grab again.")
+    return {**edit, "handle": fresh["handle"]}
+
+
+def prepared(code, plan, *, handles=None):
     root = code.root
     if not (root / ".git").is_file() or root.is_symlink():
         raise TinyError("Missing isolated worktree")
@@ -81,6 +100,11 @@ def prepared(code, plan):
         for k in ("path", "to"):
             if k in fields:
                 confined(root, fields[k])
+    if "edits" in plan:
+        plan = {
+            **plan,
+            "edits": [rebind(code, e, handles or {}) for e in plan["edits"]],
+        }
     draft = call(code, "preview", {**plan, "validate": True})
     if not draft.get("files") or not draft.get("changes"):
         raise Rejected("The preview produced no changes")

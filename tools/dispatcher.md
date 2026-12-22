@@ -1,1 +1,0 @@
-Optional groups: journal (past work, local only), kyb (shared project knowledge), context (checklist, pin/restore results, extend turns). Use action=describe with group for instructions. Use action=call with group and args, e.g. {"action":"call","group":"kyb","args":{"action":"context","topic":"review"}}. Only request guidance when needed.

@@ -19,7 +19,12 @@ from working import Entry, WorkingSet, focus
 
 class ExactTest(unittest.TestCase):
     def test_one_cli_protocol_and_shared_read_policy(self):
-        parser = runpy.run_path(str(Path(__file__).with_name("tiny")))["parser"]()
+        entry = runpy.run_path(str(Path(__file__).with_name("tiny")))
+        parser = entry["parser"]()
+        request = entry["arguments"](["-c", "Now fix it"])
+        self.assertEqual((request.command, request.question), ("ask", "Now fix it"))
+        self.assertTrue(request.latest)
+        self.assertEqual(entry["arguments"](["doctor"]).command, "doctor")
         for argv in ([], ["ask", "where"], ["bench", "--json"], ["tools"]):
             args = parser.parse_args(argv)
             self.assertNotIn("fast", vars(args))

@@ -5,11 +5,13 @@
 
 """Plan affected tests through prod-code. Keep test output out of model prompts."""
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from bridge import TinyError, clean
 from edit_flow import call
+from history import Git
 
 
 @dataclass(frozen=True)
@@ -17,6 +19,8 @@ class Result:
     status: str
     detail: str
     retryable: bool = False
+    failures: frozenset = frozenset()
+    scope: frozenset = frozenset()
 
 
 def summary(value):
@@ -112,7 +116,16 @@ def verify(code, changes, test_name=None):
                         "unverified", "Package-wide tests require --test NAME"
                     )
         result = call(code, "verify_changed", args, seconds=120)
-        report = summary(result)
+        scope = frozenset(
+            (
+                c.get("project"),
+                c.get("language"),
+                c.get("command"),
+                tuple(c.get("targets", [])),
+            )
+            for c in checks
+        )
+        report = replace(summary(result), failures=failures(result), scope=scope)
         if report.status == "passed" and (
             len(result["results"]) < len(checks)
             or plan.get("skipped")
@@ -122,3 +135,75 @@ def verify(code, changes, test_name=None):
         return report
     except TinyError as exc:
         return Result("unverified", str(exc)[:300])
+
+
+def touched_tests(tree, changes):
+    """Existing tests cannot certify their own replacement, removal or move."""
+    names = []
+    for item in changes:
+        if item["effect"] == "create":
+            continue
+        name = item["path"]
+        path = PurePosixPath(name.lower())
+        if set(path.parts) & {
+            "test",
+            "tests",
+            "__tests__",
+            "spec",
+            "specs",
+            "testing",
+        } or re.search(
+            r"(^test_|^spec_|[._-](test|tests|spec)\.|tests?\.java$|tests?\.cs$|tests?\.swift$)",
+            path.name,
+        ):
+            names.append(name)
+            continue
+        # Embedded test suites have no dedicated path. Compare the test section.
+        original = Git(tree)._output("show", "HEAD:" + name)
+        marker = re.search(
+            rb"(?m)^[ \t]*(?:#\[(?:cfg\(test\)|(?:\w+::)?test)\]|(?:describe|it|test)\s*\(|def test_|class Test\w*)",
+            original,
+        )
+        if marker and (
+            item["effect"] != "modify"
+            or not (tree / name).read_bytes().endswith(original[marker.start() :])
+        ):
+            names.append(name)
+    return names
+
+
+def failures(value):
+    result = set()
+    for row in value.get("results", []):
+        if row.get("status") != "failed":
+            continue
+        count = (row.get("tests") or {}).get("failed", 0)
+        ids = row.get("failures") or []
+        if not count or len(ids) != count:
+            return frozenset()
+        for f in ids:
+            if not isinstance(f, dict) or not f.get("test"):
+                return frozenset()
+            result.add((row.get("project"), row.get("language"), f["test"]))
+    return frozenset(result)
+
+
+def relative(report, before):
+    if not report.retryable:
+        return report
+    if before.status == "passed":
+        return report
+    if not report.failures or not before.failures or before.scope != report.scope:
+        return Result(
+            "unverified", "Cannot establish a matching HEAD baseline. " + report.detail
+        )
+    old = report.failures & before.failures
+    new = report.failures - before.failures
+    if not new:
+        return Result("unverified", "Same failing tests on HEAD. " + report.detail)
+    if old:
+        names = ", ".join(sorted(x[-1] for x in new))
+        return Result(
+            "failed", "New failing tests: " + names + ". " + report.detail, True
+        )
+    return report

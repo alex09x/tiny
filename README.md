@@ -1,9 +1,9 @@
 # Tiny
 
-Tiny explores a Git project. Only `tiny edit` can write source, in a disposable
-worktree created for that request. `prod-code mcp` looks
-up code, Git provides commit history, `kyb journal mcp` reads local sessions
-and `kyb context` retrieves shared project knowledge.
+Tiny answers questions and drafts patches in a Git project. Start a chat with
+`tiny` or use `tiny "request"`. The model can read with `run` and suggest a
+change with `propose`. Tiny uses prod-code for code navigation, edits and tests,
+Git for history, KYB Journal for local sessions and KYB for project knowledge.
 Each command starts in the nearest Git checkout and closes its servers when it exits.
 
 ## Try it
@@ -18,7 +18,10 @@ tiny --continue
 tiny sessions
 tiny --resume SESSION_ID
 tiny tools
-tiny tools tools
+tiny tools propose
+tiny "Why does amount in cart.py add the price and count?"
+tiny -c "Now fix it."
+tiny --read-only "Explain the latest patch."
 tiny tools journal
 tiny kyb context --topic review
 tiny code outline src
@@ -52,14 +55,17 @@ A new project can have an empty journal.
 
 ## Draft a patch
 
-```sh
-tiny edit 'Fix the off-by-one error in src/pages.py. Zero items need zero pages.'
-```
+In chat you can ask "Why does this fail?" and follow up with "Now fix it."
+Tiny creates a detached worktree only on a proposal. A successful proposal
+can include its own short answer and finish without another model request.
+For scripts, `tiny edit 'Fix the off-by-one error in src/pages.py'` writes the
+diff to stdout and sends the answer to stderr.
 
-Use prod-code 0.7.1 or later. Tiny pins HEAD and makes a private, detached
-worktree. Staged changes, local modifications and untracked files stay in
-your checkout. Use trusted repositories only. The verifier can execute
-project tests and build scripts on the configured build node.
+Use prod-code 0.7.1 or later. All local projects allow automatic checks by
+default. Tests and build scripts can run on the configured build node.
+Use `--read-only` when exploring unfamiliar projects. It removes the proposal
+tool, rejects attempted edits and disables journal writes. Tiny reads local
+files and refuses patches touching paths with uncommitted changes.
 
 The model can read source and Git history. It proposes edits or a unified diff.
 Only Tiny chooses the workflow steps. The model has no shell and cannot
@@ -78,21 +84,25 @@ select a command, a different workspace or a verification policy.
    package directory must contain a changed file. Named packages need a test
    filter, e.g. `tiny edit --test check_amount 'Fix the discount calculation'`.
    The filter applies to every selected project. Whole-project runs stay off.
-4. If a test fails, Tiny restores the checkpoint and gives the model one
-   chance to correct its proposal in a fresh worktree at the same commit.
-   Preview errors can also use this attempt. Both attempts share one turn
-   budget. Missing tools and unavailable workers do not trigger a rewrite.
+4. Changes to existing tests detected by filename or inline test markers receive
+   `unverified`. This heuristic cannot recognize every test. For a failing test,
+   Tiny compares the same selection against a fresh checkout of HEAD. A known
+   failure or inconclusive comparison receives `unverified`. New failures can
+   trigger a corrected proposal in the same conversation, with the original
+   reads and diagnostics. Each proposal describes the entire patch against
+   HEAD. A repeated identical proposal stops the repair loop.
 
-Tiny emits the patch on stdout and status on stderr. Exit 0 means the
-selected tests passed. Exit 2 means verification was incomplete. Exit 1
-means a failure. Review a patch even on success. A failed or unverified
-patch can still be printed and saved. The terminal bell sounds once on
-completion when both output streams are terminals.
+The host reports paths and test status on stderr. For a single request that
+produces a patch, exit 0 means the selected checks passed, 2 means incomplete
+verification, and 1 indicates failure. Review the diff before applying it.
+The terminal bell sounds when a patch is ready on an interactive terminal.
 
-Patches are saved under `~/.local/state/tiny/<checkout>/patches/`. Use
-`tiny edit --no-save '...'` to skip this copy. prod-code keeps its own
-checkpoints. Tiny removes the worktree on completion or a handled error.
-It never commits, pushes, changes your branch or saves edit conversations.
+Tiny saves patches under `~/.local/state/tiny/<checkout>/patches/`. With
+`--no-save` the patch goes to stdout instead. prod-code keeps its own
+checkpoints. Tiny removes its worktrees after completion, errors and handled
+interrupts. The original branch stays unchanged. The conversation remembers
+the answer, paths and status. Later requests start from the checkout and do
+not automatically stack saved patches.
 
 ## Conversations
 
@@ -128,10 +138,11 @@ can contain sensitive project information. Use `--no-save` for sensitive work.
 Use a checkout approved for your model provider. Tiny can include selected
 source in the first request. This also applies to benchmarks and resumed chats.
 
-Tiny collects names explicitly present in a request. A single read-only
-`code_workflow` batch asks prod-code for up to four unambiguous tracked files
-or, when no file matches, identifiers such as `Job::build` and `review_delay`.
-The first message includes up to 8,400 characters of numbered excerpts.
+Tiny looks for names in your request. One read-only `code_workflow` batch
+asks prod-code for up to four tracked files or identifiers such as `Job::build`.
+When you name both a file and a symbol, Tiny asks for the definition first.
+Explicit paths can include test files. The first message includes up to
+8,400 characters of numbered excerpts.
 The same path works for a shell script, an HTML template or a source module.
 Hidden, linked and excluded paths stay out of automatic context. A missing
 result leaves normal lookups available. No journal or shared KYB data is
@@ -165,7 +176,7 @@ turn times, and initial read counts separately from model-requested lookups.
 
 ## Batched reads
 
-Run `tiny tools` to see the model-facing prompt and the single `run` schema.
+Run `tiny tools` to inspect the prompt and schemas for `run` and `propose`.
 Run `tiny run 'help code'` for additional navigation commands. Try
 `tiny run 'slice WorkingSet.handle' 'callees WorkingSet.handle'` inside Tiny.
 `trace NAME` uses a fixed read-only prod-code workflow for a definition
@@ -225,10 +236,10 @@ for documented decisions. Direct CLI queries select the source explicitly.
 
 - `doctor`, `tools`, `code`, `git`, `journal` and `kyb` do not call a generative model. The normal prod-code
   mirror and LAN build-node configuration still apply to code queries.
-- `edit` sends the question and selected source and Git excerpts through the
-  proxy. A repair can include the previous proposal and a short excerpt of
-  the failing test or analyzer diagnostics. It has no journal or KYB client.
-- `ask` sends your question, selected source and Git excerpts and requested project KYB entries through the local CLIProxyAPI
+- A repair can include a previous proposal and a short excerpt of failing
+  test or analyzer diagnostics.
+- Chat, `ask` and `edit` send questions, selected source and Git excerpts and
+  requested project KYB entries through the local CLIProxyAPI
   endpoint at `127.0.0.1:8317/v1`. The proxy can forward them to a hosted model.
   Keep secrets out of questions and only use projects approved for that provider.
   By default, source excerpts may be sent even when the model does not ask
@@ -250,10 +261,8 @@ for documented decisions. Direct CLI queries select the source explicitly.
 ## Scope
 
 Tiny restricts each tool group to its declared operations.
-No model-controlled shell, custom commands, tests or workspace override.
-The read-only tool catalog exposes no write operation. The separate edit
-command accepts declarative edits and patches only.
-This is a tool allowlist, not a sandbox for the installed MCP servers.
+The model can request declarative edits and patches. The host chooses the
+verification plan. The installed MCP servers remain trusted.
 Each question has six model turns by default. Set `--steps` between 1 and 12.
 The last turn disables calls with `tool_choice=none` while retaining the earlier
 schemas for cache reuse. A one-turn question sends no schemas. With just one turn
@@ -288,7 +297,7 @@ resends, and rounds the shares to match that turn's measured input.
 This adds no requests and does not read the local journal for accounting.
 
 During a question, Tiny reuses identical tool results. The model can list,
-pin, drop, summarize or restore them using `context`. Both modes shorten
+pin, drop, summarize or restore them using `context`. Tiny shortens
 incoming results near the 48,000-character soft budget. Previously sent
 messages stay unchanged until an explicit context operation. A new result
 keeps up to 480 characters if the budget is exhausted. A targeted window
@@ -328,6 +337,10 @@ for all 25 local cases. Run `tiny bench --suite v1 --compare baseline.json`
 after a change. Three pinned prod-code regressions are available separately
 with `tiny --repo /path/to/prod-code bench --suite bugs`. The runner can export
 the same inputs for another harness and replay its patches without a model call.
+
+Run `python3 -B -m benchmarks.intent` from Tiny to test six English conversations
+through the default chat. This uses the real model and temporary repositories.
+It checks unwanted and missing patches, checkout isolation and test status.
 
 ### Checkout-specific questions
 

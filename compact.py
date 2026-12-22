@@ -59,6 +59,15 @@ FIXED = {
     "restore": ("context", "restore", "id"),
 }
 HELP = {
+    "edits": (
+        'propose example: {"edits":[{"path":"a.py","old":"a","new":"b"}]}. '
+        "All edits use one snapshot. Use op insert_before/after(anchor,text), append/prepend(text), "
+        "delete(old), create_file(text), move_file(to), delete_file, replace_range(range,text), "
+        "delete_range(range). Range uses start_line/end_line, 1-based inclusive. "
+        "Symbol edits use symbol,text with op replace_body, set_doc, add_field, add_method. "
+        "add_import/remove_import take import. For renames use op refactor, tool code_rename, "
+        "args {path,symbol,new_name}. grab PATH START:END gives a handle for replace(handle,text)."
+    ),
     "code": (
         "def NAME [FILE] for exact definitions, sig for signatures. "
         "refs, callers, callees, impls, parents and slice take NAME [FILE]. "
@@ -72,13 +81,9 @@ HELP = {
 }
 
 
-def schema(notes=False, *, fast=False):
+def schema(notes=False):
     description = (
-        Path(__file__)
-        .with_name("tools")
-        .joinpath("run-fast.md" if fast else "run.md")
-        .read_text()
-        .strip()
+        Path(__file__).with_name("tools").joinpath("run-fast.md").read_text().strip()
     )
     if notes:
         description += "\nUse note TEXT only for a verified local decision with source evidence. No secrets."
@@ -217,10 +222,34 @@ class Runs:
         return packet
 
     def execute(
-        self, messages, work, servers, calls, turn, emit, trace, invoke, writer
+        self,
+        messages,
+        work,
+        servers,
+        calls,
+        turn,
+        emit,
+        trace,
+        invoke,
+        writer,
+        *,
+        propose=None,
     ):
         remaining = LIMIT
         for call in calls:
+            if call["function"]["name"] == "propose":
+                if propose is None:
+                    raise TinyError("Patch proposals are disabled for this request")
+                if len(calls) != 1:
+                    result = "No patch prepared. Send propose by itself after reading the other results."
+                    self.errors += 1
+                else:
+                    self.operations["propose"] += 1
+                    result = propose(call["function"]["arguments"], emit)
+                messages.append(
+                    {"role": "tool", "tool_call_id": call["id"], "content": result}
+                )
+                continue
             group = Bundle()
             self.groups[len(messages)] = group
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": ""})

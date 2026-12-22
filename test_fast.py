@@ -222,12 +222,8 @@ class FastTest(unittest.TestCase):
             self.assertIn("initial context", stats["input_estimate"])
             self.assertEqual(len(stats["turn_times"]), 1)
             self.assertEqual(stats["turns"], 1)
-            ask(self.clients, proxy, "again", 3, lambda _: None, fast=False)
-            packet = proxy.request.call_args.args[1]
-            self.assertNotIn("reasoning_effort", packet)
-            self.assertNotIn("return 42", str(packet))
-            self.assertFalse(self.code.quick)
-            ask(self.clients, proxy, "no tools", 1, lambda _: None, fast=True)
+            self.assertTrue(self.code.quick)
+            ask(self.clients, proxy, "no tools", 1, lambda _: None)
             self.assertNotIn("tools", proxy.request.call_args.args[1])
             collect.assert_called_once()
 
@@ -249,7 +245,7 @@ class FastTest(unittest.TestCase):
         ]
         self.code.call = Mock(return_value="ok")
         with patch("prefetch.collect", side_effect=TinyError("unavailable")):
-            answer = ask(self.clients, proxy, "question", 2, lambda _: None, fast=True)
+            answer = ask(self.clients, proxy, "question", 2, lambda _: None)
         self.assertEqual(answer, "ok")
         self.assertNotIn("reasoning_effort", proxy.request.call_args.args[1])
 

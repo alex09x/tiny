@@ -12,7 +12,7 @@ import bench
 from agent import Proxy, ask
 from bridge import Server, TinyError
 from history import JournalWriter
-from test_dialog import action, reply
+from test_dialog import action, reply, run_call
 from usage import Usage
 
 
@@ -48,19 +48,12 @@ class TokenBudget(unittest.TestCase):
         writer = JournalWriter(Path.cwd(), "note")
         proxy = Mock()
         proxy.complete.side_effect = [
-            reply(action("tools", "describe", group="journal")),
-            reply(
-                action(
-                    "tools",
-                    "call",
-                    group="journal",
-                    args={"action": "note", "text": "verified fact"},
-                )
-            ),
+            reply(run_call("help journal")),
+            reply(run_call("note verified fact")),
             reply(answer="done"),
         ]
-        ask({}, proxy, "q", 3, lambda _: None, writer=writer, fast=False)
-        self.assertIn("note(text)", str(proxy.complete.call_args))
+        ask({}, proxy, "q", 3, lambda _: None, writer=writer)
+        self.assertIn("note TEXT", str(proxy.complete.call_args))
         self.assertEqual(writer.note, "verified fact")
 
     @patch("agent.credential", return_value="fixture")
@@ -70,10 +63,8 @@ class TokenBudget(unittest.TestCase):
         journal.call.return_value = '[{"prompt":"terminal only"}]'
         proxy.request = Mock(
             side_effect=[
-                reply(action("tools", "describe", group="journal")),
-                reply(
-                    action("tools", "call", group="journal", args={"action": "recent"})
-                ),
+                reply(run_call("help journal")),
+                reply(run_call("recent")),
                 reply(answer="done"),
             ]
         )
@@ -86,7 +77,6 @@ class TokenBudget(unittest.TestCase):
                 "history",
                 3,
                 emit.append,
-                fast=False,
                 stats=stats,
                 breakdown=True,
             ),
@@ -94,9 +84,9 @@ class TokenBudget(unittest.TestCase):
         )
         first, second, last = [call.args[1] for call in proxy.request.call_args_list]
         names = [x["function"]["name"] for x in first["tools"]]
-        self.assertEqual(names, ["code", "git", "tools"])
-        self.assertNotIn("digest(session)", json.dumps(first))
-        self.assertIn("digest(session)", second["messages"][-1]["content"])
+        self.assertEqual(names, ["run"])
+        self.assertNotIn("digest SESSION", json.dumps(first))
+        self.assertIn("digest SESSION", second["messages"][-1]["content"])
         self.assertNotIn("terminal only", json.dumps(last))
         self.assertIn("terminal only", str(emit))
         self.assertEqual(first["tools"], second["tools"])
@@ -105,10 +95,8 @@ class TokenBudget(unittest.TestCase):
         self.assertEqual(
             last["messages"][: len(second["messages"])], second["messages"]
         )
-        self.assertIn("journal.recent", stats["input_estimate"])
-        self.assertEqual(
-            stats["tool_requests"], {"describe.journal": 1, "journal.recent": 1}
-        )
+        self.assertIn("run", stats["input_estimate"])
+        self.assertEqual(stats["tool_requests"], {"run": 2})
         self.assertNotIn("terminal only", json.dumps(stats))
         self.assertIn("Estimated input", str(emit))
 
@@ -136,7 +124,7 @@ class TokenBudget(unittest.TestCase):
         writer = JournalWriter(Path.cwd(), "off")
         proxy = Mock()
         proxy.complete.side_effect = [reply(*bad), reply(answer="done")]
-        ask({}, proxy, "q", 2, lambda _: None, writer=writer, fast=False)
+        ask({}, proxy, "q", 2, lambda _: None, writer=writer)
         self.assertIsNone(writer.note)
         results = [
             m["content"]
@@ -144,30 +132,17 @@ class TokenBudget(unittest.TestCase):
             if m["role"] == "tool"
         ]
         self.assertEqual(len(results), 4)
-        self.assertTrue(all(r.startswith("Cannot run tool:") for r in results))
+        self.assertTrue(all("Use run" in r for r in results))
 
     def test_lazy_control_and_kyb(self):
         proxy = Mock()
         proxy.complete.side_effect = [
-            reply(
-                action(
-                    "tools",
-                    "call",
-                    group="context",
-                    args={"action": "checklist", "text": "check source"},
-                ),
-                action(
-                    "tools",
-                    "call",
-                    group="kyb",
-                    args={"action": "context", "topic": "review"},
-                ),
-            ),
+            reply(run_call("checklist check source\nkyb review")),
             reply(answer="done"),
         ]
         kb = Mock(root=Path.cwd())
         kb.call.return_value = "allowed decision"
-        ask({"kyb": kb}, proxy, "q", 2, lambda _: None, fast=False)
+        ask({"kyb": kb}, proxy, "q", 2, lambda _: None)
         kb.call.assert_called_once_with("context", {"topic": "review"})
         self.assertIn("Current checklist: check source", str(proxy.complete.call_args))
         self.assertIn("allowed decision", str(proxy.complete.call_args))

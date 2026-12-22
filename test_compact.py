@@ -42,7 +42,7 @@ class Compact(unittest.TestCase):
         commands = "\n".join(f"def Thing{i}" for i in range(6))
         p.request = Mock(side_effect=[reply(run_call(commands)), reply(answer="done")])
         stats = {}
-        agent.ask(self.servers, p, "q", 2, lambda _: None, compact=True, stats=stats)
+        agent.ask(self.servers, p, "q", 2, lambda _: None, stats=stats)
         first, last = [req.args[1] for req in p.request.call_args_list]
         self.assertEqual([t["function"]["name"] for t in first["tools"]], ["run"])
         self.assertIn(f"up to {LIMIT}", first["messages"][0]["content"])
@@ -67,9 +67,7 @@ class Compact(unittest.TestCase):
             reply(answer="ok"),
         ]
         stats = {}
-        agent.ask(
-            self.servers, proxy, "q", 2, lambda _: None, stats=stats, compact=True
-        )
+        agent.ask(self.servers, proxy, "q", 2, lambda _: None, stats=stats)
         self.assertEqual(stats["operations"], 3)
         self.assertEqual(stats["rejected"], 1)
         self.assertEqual(stats["lookups"], 2)
@@ -85,7 +83,7 @@ class Compact(unittest.TestCase):
             reply(run_call(commands), run_call("def more", "overflow")),
             reply(answer="ok"),
         ]
-        agent.ask(self.servers, proxy, "q", 2, lambda _: None, compact=True)
+        agent.ask(self.servers, proxy, "q", 2, lambda _: None)
         self.assertEqual(self.code.call.call_count, LIMIT)
         self.assertIn(
             "Split the batch", proxy.complete.call_args.args[0][-1]["content"]
@@ -142,7 +140,6 @@ class Compact(unittest.TestCase):
             "q",
             2,
             terminal.append,
-            compact=True,
             writer=writer,
         )
         self.assertEqual(writer.note, "decision accepted")
@@ -223,6 +220,6 @@ class Compact(unittest.TestCase):
             reply(run_call("def foo\n" * 1500)),
             reply(answer="ok"),
         ]
-        agent.ask(self.servers, proxy, "q", 2, lambda _: None, compact=True)
+        agent.ask(self.servers, proxy, "q", 2, lambda _: None)
         self.code.call.assert_not_called()
         self.assertIn("8192", proxy.complete.call_args.args[0][-1]["content"])

@@ -14,7 +14,6 @@ from unittest.mock import Mock, patch
 
 import editing
 from bridge import TinyError
-from edit_checks import Result
 from edit_flow import apply, diff, prepared
 
 
@@ -142,31 +141,13 @@ class EditTest(unittest.TestCase):
             apply(Mock(root=tree), {"files": [dict(self.edit, base_sha256=digest)]})
         self.assertFalse(tree.exists())
 
-    def test_retry_uses_clean_checkout_and_never_touches_main(self):
-        roots = []
-
-        def generate(code, question, feedback):
-            if roots:
-                self.assertNotEqual(roots[0], code.root)
-                self.assertFalse(roots[0].exists())
-                self.assertIn("test_total", feedback)
-            roots.append(code.root)
-            return "draft"
-
-        attempt = Mock(
-            side_effect=[
-                ({"checkpoint": "a"}, Result("failed", "test_total", True)),
-                ({}, Result("passed", "2 tests")),
-            ]
-        )
-        with (
-            patch("editing.attempt", attempt),
-            patch("editing.call") as call,
-            patch("editing.diff", return_value=b"ok"),
-        ):
-            _, data, report = editing.solve(self.root, "fix", generate, lambda _: None)
-        self.assertEqual((data, report.status, len(roots)), (b"ok", "passed", 2))
-        self.assertEqual(call.call_args.args[1:], ("rollback", {"checkpoint": "a"}))
+    def test_reject_dirty_file_and_preserve_the_index(self):
+        with self.assertRaisesRegex(TinyError, "local changes"):
+            editing.clean_base(
+                self.root,
+                self.git("rev-parse", "HEAD").decode().strip(),
+                {"files": [{"path": "app.py"}]},
+            )
 
     def test_no_extra_instructions_or_unbounded_replacements(self):
         for obj in [

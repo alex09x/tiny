@@ -38,17 +38,26 @@ IGNORE = {
 }
 
 
-def source(path):
+def source(path, *, explicit=False):
     p = PurePosixPath(path)
     return (
         bool(p.name)
         and not p.is_absolute()
         and not any(
-            s.startswith((".", "-")) or s in IGNORE or PRIVATE.search(s)
+            s.startswith((".", "-"))
+            or (s in IGNORE and not (explicit and s in ("test", "tests")))
+            or PRIVATE.search(s)
             for s in p.parts
         )
-        and not p.stem.startswith(("test_", "generated_"))
-        and not p.stem.endswith(("_test", "_tests", ".test", ".min"))
+        and not p.stem.startswith("generated_")
+        and not p.stem.endswith(".min")
+        and (
+            explicit
+            or (
+                not p.stem.startswith("test_")
+                and not p.stem.endswith(("_test", "_tests", ".test"))
+            )
+        )
     )
 
 
@@ -72,7 +81,7 @@ def requests(question, tracked):
             match = matches[0]
         else:
             continue
-        if source(match):
+        if source(match, explicit=token == match):
             item = {"path": match}
             if line and int(line) > 0:
                 item["range"] = {
@@ -82,7 +91,18 @@ def requests(question, tracked):
             paths[match] = item
         if len(paths) >= LIMIT:
             break
-    return list(paths.values()) or [{"symbol": n} for n in names(question)]
+    symbols = [
+        n
+        for n in names(question)
+        if n not in paths and not any(p.endswith("/" + n) for p in paths)
+    ]
+    if len(paths) == 1 and symbols:
+        target = next(iter(paths.values()))
+        if "range" not in target:
+            return (
+                [{"path": target["path"], "symbol": n} for n in symbols] + [target]
+            )[:LIMIT]
+    return list(paths.values()) or [{"symbol": n} for n in symbols]
 
 
 def collect(servers, question, stats=None):
@@ -120,7 +140,7 @@ def collect(servers, question, stats=None):
             not request
             or request.get("path", path) != path
             or path not in tracked
-            or not source(path)
+            or not source(path, explicit=request.get("path") == path)
         ):
             continue
         if any(

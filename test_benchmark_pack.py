@@ -101,6 +101,11 @@ class FrozenPack(unittest.TestCase):
             (totals["tokens"], totals["cached"], totals["new_input"]), (2028, 1600, 420)
         )
         self.assertEqual(totals["retries"], 1)
+        unified = text.replace(
+            "1 run calls · 3 operations", "3 tool calls · 3 operations · 2 proposals"
+        )
+        self.assertEqual(usage(unified)["retries"], 1)
+        self.assertEqual(usage(unified)["tool_calls"], 3)
         self.assertEqual(usage(text + "Tokens · in 3 · out 1 · total 4"), {})
         self.assertEqual(usage("no counters"), {})
         phase = "Time · initial reads 1.15s · model 4.00s · tools 0.30s · total 5.45s\n"

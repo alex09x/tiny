@@ -27,7 +27,9 @@ def usage(log):
         r"^Tokens · in ([\d,]+) · out ([\d,]+) · total ([\d,]+)", log, re.MULTILINE
     )
     counts = re.findall(
-        r"^  (\d+) model turns · (\d+) run calls · (\d+) operations", log, re.MULTILINE
+        r"^  (\d+) model turns · (\d+) (?:run|tool) calls · (\d+) operations",
+        log,
+        re.MULTILINE,
     )
     cache = re.findall(r"^  cached reads ([\d,]+)", log, re.MULTILINE)
     if not values or len(counts) != len(values) or len(cache) != len(values):
@@ -66,7 +68,10 @@ def usage(log):
         turns=turns,
         tool_calls=tools,
         operations=ops,
-        retries=len(values) - 1,
+        retries=max(
+            len(values) - 1,
+            number(re.findall(r" · (\d+) proposals$", log, re.MULTILINE)) - 1,
+        ),
     )
 
 
@@ -102,7 +107,7 @@ def candidate(task, root, model, steps):
     )
     if proc.returncode and not proc.stdout:
         reason = re.search(
-            r"HTTP [45]\d\d|MCP timeout|No edits proposed|Analyzer errors|No such project path",
+            r"HTTP [45]\d\d|MCP timeout|No edits proposed|Analyzer errors|No such project path|Expected JSON with edits|preview:|Incomplete model response",
             log,
         )
         measurements["stop"] = reason[0] if reason else "CLI error"
@@ -127,7 +132,13 @@ def trial(task, repo, model, steps, attempt, replay):
                 output, stats = candidate(task, root, model, steps)
                 row.update(stats, seconds=round(time.monotonic() - start, 3))
                 if row.get("stop"):
-                    if row["stop"] in {"No edits proposed", "Analyzer errors"}:
+                    if row["stop"] in {
+                        "No edits proposed",
+                        "Analyzer errors",
+                        "Expected JSON with edits",
+                        "preview:",
+                        "Incomplete model response",
+                    }:
                         return row | {
                             "status": "fail",
                             "passed": 0,

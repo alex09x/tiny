@@ -16,7 +16,7 @@ from agent import ask, invoke, schema
 from batch import batch
 from bridge import Server, TinyError
 from history import Git, JournalWriter
-from test_dialog import action, reply
+from test_dialog import action, reply, run_call
 from working import WorkingSet
 
 
@@ -106,12 +106,12 @@ class Experiment(unittest.TestCase):
     def test_live_checklist_and_stats(self):
         proxy = Mock()
         proxy.complete.side_effect = [
-            reply(action("context", "checklist", text="open: retry")),
+            reply(run_call("checklist open: retry")),
             reply(answer="ok"),
         ]
         lines = []
         stats = {}
-        ask({}, proxy, "q", 2, lines.append, live=True, stats=stats, fast=False)
+        ask({}, proxy, "q", 2, lines.append, live=True, stats=stats)
         self.assertIn("open: retry", proxy.complete.call_args.args[0][-1]["content"])
         self.assertIn("cache", str(lines))
         self.assertEqual(
@@ -144,10 +144,10 @@ class Experiment(unittest.TestCase):
         self.assertFalse(writer.commit("abcd", "original", "reply"))
         proxy = Mock()
         proxy.complete.side_effect = [
-            reply(action("journal", "note", text="stable decision")),
+            reply(run_call("note stable decision")),
             reply(answer="reply"),
         ]
-        ask({}, proxy, "original", 2, lambda _: None, writer=writer, fast=False)
+        ask({}, proxy, "original", 2, lambda _: None, writer=writer)
         run.assert_not_called()
         self.assertTrue(writer.commit("abcd", "original", "reply"))
         self.assertEqual(run.call_args.args[0], ["/trusted/kyb", "journal", "import"])

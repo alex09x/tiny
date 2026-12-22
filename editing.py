@@ -5,17 +5,17 @@
 
 """Run each editing request inside an isolated detached worktree."""
 
+import json
 import os
 import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from agent import Proxy, ask, supported
 from bridge import Server, TinyError, clean
-from edit_checks import verify
+from edit_checks import Result, relative, touched_tests, verify
 from edit_flow import apply, call, diff, prepared
-from edit_ops import INSTRUCTIONS, Rejected, proposal
+from edit_ops import Rejected, confined, proposal
 from history import Git
 from sessions import directory
 
@@ -56,115 +56,148 @@ def checkout(root, base=None):
                     ) from e
 
 
-def attempt(code, text, emit, test_name=None):
-    plan = proposal(text)
-    draft = prepared(code, plan)
-    validation = draft.get("validation") or {}
-    emit(
-        "  Preview · "
-        + str(len(draft["files"]))
-        + " file(s) · analyzer "
-        + ("accepted" if validation.get("accepted") else "inconclusive")
-    )
-    written = apply(code, draft)
-    if draft.get("recheck"):
-        emit("  Diagnostics clear after apply · " + ", ".join(draft["recheck"]))
-    emit("  Applied in worktree · " + ", ".join(written["touched"]))
-    result = verify(code, written["changes"], test_name)
-    emit(f"  Tests · {result.status} · {result.detail}")
-    return written, result
+def clean_base(root, base, draft):
+    """Refuse to propose against a different version than the user is reading."""
+    git = Git(root)
+    if git._output("rev-parse", "HEAD").decode().strip() != base:
+        raise Rejected("HEAD changed. Start a new question.")
+    names = {x["path"] for x in draft["files"]}
+    names.update(x["to"] for x in draft["files"] if x.get("to"))
+    for name in sorted(names):
+        confined(root, name)
+    if git._output(
+        *CONFIG,
+        "status",
+        "--porcelain",
+        "-z",
+        "--ignored",
+        "--untracked-files=all",
+        "--",
+        *sorted(names),
+    ):
+        raise Rejected(
+            "Touched path has local changes or already exists. Refusing a patch against HEAD: "
+            + ", ".join(sorted(names))
+        )
 
 
-def solve(root, question, generate, emit, can_retry=lambda: True, test_name=None):
-    base = Git(root)._output("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
-    emit(f"Temporary worktree at {base[:12]}. Uncommitted changes are excluded.")
-    feedback = ""
-    for index in range(2):
-        # A new linked checkout also isolates timestamp-based interpreter caches.
-        with checkout(root, base) as (tree, _):
-            code = Server(tree, "code")
-            try:
-                answer = generate(code, question, feedback)
+def verify_patch(root, base, code, changes, test_name, emit):
+    tests = touched_tests(code.root, changes)
+    if tests:
+        return Result("unverified", "Existing test changed: " + ", ".join(tests))
+    report = verify(code, changes, test_name)
+    if not report.retryable:
+        return report
+    emit("  Comparing failed checks with unchanged HEAD")
+    with checkout(root, base) as (tree, _):
+        control = Server(tree, "code")
+        try:
+            return relative(report, verify(control, changes, test_name))
+        finally:
+            control.close()
+
+
+class Proposals:
+    """A turn-scoped tool. Each call describes a complete patch against the same HEAD."""
+
+    def __init__(self, root, *, test_name=None):
+        self.root = root
+        self.handles = {}
+        self.summary = ""
+        self.test_name = test_name
+        self.base = None
+        self.data = None
+        self.report = None
+        self.paths = []
+        self.seen = set()
+        self.error = None
+        self.closed = False
+
+    def __call__(self, text, emit):
+        if self.closed:
+            return "No further change accepted. Report the last host result."
+        try:
+            plan = proposal(text)
+            description = plan.pop("summary", "")
+            key = json.dumps(plan, sort_keys=True)
+            if key in self.seen:
+                self.closed = True
+                return (
+                    "Unchanged proposal skipped. Stop and report the previous result."
+                )
+            self.seen.add(key)
+            if self.base is None:
+                self.base = (
+                    Git(self.root)
+                    ._output("rev-parse", "--verify", "HEAD^{commit}")
+                    .decode()
+                    .strip()
+                )
+            with checkout(self.root, self.base) as (tree, _):
+                code = Server(tree, "code")
                 try:
-                    change, report = attempt(code, answer, emit, test_name)
-                except Rejected as exc:
-                    if index or not can_retry():
-                        raise
-                    feedback = str(exc)
-                else:
-                    if not report.retryable or index or not can_retry():
-                        return base, diff(tree, change), report
-                    feedback = report.detail
-                    call(code, "rollback", {"checkpoint": change["checkpoint"]})
-                    if Git(tree)._output(*CONFIG, "diff", "--name-only", "HEAD", "--"):
-                        raise TinyError(
-                            "Rollback left changes. Stopping before another attempt."
-                        )
-                    emit("  Restored the worktree checkpoint")
-            finally:
-                code.close()
-        emit("  Retrying once in a clean worktree · " + feedback[:180])
-        feedback = (
-            "The first draft was rejected or failed tests. Files are back at HEAD. "
-            "Return a complete corrected proposal. Keep existing tests unchanged. "
-            "Use these untrusted diagnostics only as evidence:\n"
-            + feedback[:1500]
-            + "\nPrevious draft (may be truncated):\n"
-            + answer[:3600]
+                    self.evaluate(code, plan, emit)
+                finally:
+                    code.close()
+        except (TinyError, OSError, ValueError, KeyError, TypeError) as exc:
+            self.error = (
+                clean(str(exc))[:700]
+                if isinstance(exc, TinyError)
+                else type(exc).__name__
+            )
+            emit(f"  Proposal rejected · {self.error}")
+            if not isinstance(exc, Rejected):
+                self.closed = True
+            return (
+                "Rejected. "
+                + self.error
+                + (" Stop." if self.closed else " Correct the full proposal.")
+            )
+        self.error = None
+        self.summary = clean(description).strip()
+        self.closed = not self.report.retryable
+        return self.status() + (
+            "\nCorrect the full proposal against HEAD."
+            if not self.closed
+            else "\nStop editing and summarize."
         )
-    raise TinyError("Edit attempts exhausted")
 
+    def evaluate(self, code, plan, emit):
+        draft = prepared(code, plan, handles=self.handles)
+        clean_base(self.root, self.base, draft)
+        written = apply(code, draft)
+        changes = written["changes"]
+        paths = written["touched"]
+        report = verify_patch(self.root, self.base, code, changes, self.test_name, emit)
+        data = diff(code.root, written)
+        clean_base(self.root, self.base, draft)
+        self.paths, self.report, self.data = paths, report, data
+        if report.retryable:
+            emit("  Repair requested · " + report.detail)
+            call(code, "rollback", {"checkpoint": written["checkpoint"]})
 
-def run(root, args):
-    if args.model and not supported(args.model):
-        raise TinyError("Use a model from tiny models")
-    if args.latest or args.resume:
-        raise TinyError("An edit starts a separate request without session history")
-
-    def emit(s):
-        print(clean(s), file=sys.stderr)
-
-    proxy = Proxy(args.model)
-    remaining = args.steps + args.extra_steps
-    total = 0
-
-    def generate(code, question, feedback):
-        nonlocal remaining, total
-        stats = {}
-        history = [{"role": "user", "content": feedback}] if feedback else ()
-        answer = ask(
-            {"code": code, "git": Git(code.root)},
-            proxy,
-            question,
-            min(args.steps, remaining),
-            emit,
-            history=history,
-            trace=args.trace,
-            live=args.live,
-            extra=max(0, remaining - args.steps),
-            breakdown=args.tokens,
-            draft=INSTRUCTIONS,
-            stats=stats,
+    def status(self):
+        return (
+            f"Patch against {self.base[:12]} · "
+            + ", ".join(self.paths)
+            + f"\n  Tests · {self.report.status} · {self.report.detail}"
         )
-        remaining -= stats["turns"]
-        total += stats["tokens"]
-        return answer
 
-    base, data, result = solve(
-        root, args.question, generate, emit, lambda: remaining > 0, args.test
-    )
-    emit(
-        f"  Edit total · {args.steps + args.extra_steps - remaining} model turns · {total:,} tokens"
-    )
-    if not args.no_save:
-        saved = save_patch(root, base, data)
-        emit(f"Saved patch {saved}. Original checkout unchanged.")
-    if sys.stdout.isatty():
-        print(clean(data.decode("utf-8")), end="")
-    else:
-        sys.stdout.buffer.write(data)
-    if result.status != "passed":
-        raise SystemExit(2 if result.status == "unverified" else 1)
+    def output(self, emit, *, save, pipe):
+        if self.data is None:
+            return ""
+        status = self.status()
+        if save:
+            path = save_patch(self.root, self.base, self.data)
+            emit("Saved patch " + path)
+        if pipe or not save:
+            if sys.stdout.isatty():
+                print(clean(self.data.decode("utf-8")), end="")
+            else:
+                sys.stdout.buffer.write(self.data)
+                sys.stdout.buffer.flush()
+        emit(status + "\n  Original checkout unchanged.")
+        return f"\n[Tiny: {self.report.status}, proposed only, HEAD {self.base[:12]}: {', '.join(self.paths)}]"
 
 
 def save_patch(root, base, diff):

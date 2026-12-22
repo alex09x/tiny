@@ -9,9 +9,6 @@ import json
 from collections import Counter
 
 import cache_report
-from bridge import TOOLS
-from dispatcher import OPTIONAL, resolve
-from working import ACTIONS
 
 
 def encoded(value):
@@ -21,22 +18,8 @@ def encoded(value):
 
 
 def category(call):
-    # Never use model-supplied text or identifiers as report labels.
-    try:
-        fn = resolve(call)["function"]
-        group = fn["name"]
-        if group == "run":
-            return "run"
-        args = json.loads(fn["arguments"])
-        action = args["action"]
-        if group == "tools" and action == "describe" and args["group"] in OPTIONAL:
-            return "describe." + args["group"]
-        valid = ACTIONS if group == "context" else TOOLS.get(group, {})
-        if action in valid or (group == "journal" and action == "note"):
-            return group + "." + action
-    except (KeyError, ValueError, TypeError):
-        pass
-    return "other"
+    name = call.get("function", {}).get("name")
+    return name if name in ("run", "propose") else "other"
 
 
 def estimate(packet, catalog, prior, prompt_tokens):

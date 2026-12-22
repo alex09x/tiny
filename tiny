@@ -6,6 +6,7 @@
 
 import argparse
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -15,11 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bench
 import compact
-from agent import DEFAULT_MODEL, GUIDES, Proxy, ask, schema, supported, system_prompt
+from agent import DEFAULT_MODEL, GUIDES, Proxy, schema, supported, system_prompt
 from bridge import TOOLS, Server, TinyError, clean, preview
-from history import Git, JournalWriter
+from conversation import converse
+from history import Git
 from knowledge import Knowledge
-from sessions import Session, listing
+from sessions import listing
 
 
 def project(directory):
@@ -50,6 +52,18 @@ def options(cli, child=False):
         help="show the live turn and cache dashboard",
     )
     target = cli.add_mutually_exclusive_group()
+    cli.add_argument(
+        "--read-only",
+        action="store_true",
+        default=default(False),
+        help="disable patch proposals and journal writes",
+    )
+    cli.add_argument(
+        "--test",
+        metavar="NAME",
+        default=default(None),
+        help="narrow affected tests by name",
+    )
     target.add_argument(
         "--continue",
         "-c",
@@ -95,7 +109,7 @@ def options(cli, child=False):
 def parser():
     cli = argparse.ArgumentParser(
         prog="tiny",
-        description="Explore the current project with prod-code, KYB Journal and KYB.",
+        description='Start a chat or use tiny "request" for one turn. Proposed patches are tested in an isolated checkout.',
     )
     cli.add_argument(
         "--repo", type=Path, default=Path.cwd(), help="project or subdirectory"
@@ -109,7 +123,9 @@ def parser():
     demo.add_argument("lines", nargs="+", metavar="COMMAND")
     commands.add_parser("sessions", help="list local conversations for this checkout")
     guides = commands.add_parser("tools", help="print the instructions the model sees")
-    guides.add_argument("group", nargs="?", choices=[*GUIDES, "tools", "run", "prompt"])
+    guides.add_argument(
+        "group", nargs="?", choices=[*GUIDES, "propose", "run", "prompt"]
+    )
     commands.add_parser(
         "doctor", help="check the project and the two MCP servers offline"
     )
@@ -121,7 +137,6 @@ def parser():
         "edit", help="draft a patch in a disposable HEAD worktree"
     )
     edit.add_argument("question")
-    edit.add_argument("--test", metavar="NAME", help="narrow affected tests by name")
     options(edit, child=True)
     for group, actions in TOOLS.items():
         group_cli = commands.add_parser(group, help=f"query {group} without a model")
@@ -134,74 +149,29 @@ def parser():
                 op.add_argument(
                     "--" + key, type=int if key in ("start", "end", "line") else str
                 )
+    cli.command_names = frozenset(commands.choices)
     return cli
 
 
-def converse(args, root, servers):
-    if args.model is not None and not supported(args.model):
-        raise TinyError("Use a model from tiny models")
-    if sum((args.latest, args.resume is not None, args.no_save)) > 1:
-        raise TinyError("Choose only one of --continue, --resume and --no-save")
-    session = Session(
-        root, resume=args.resume, latest=args.latest, save=not args.no_save
-    )
-    proxy = Proxy(args.model)
-
-    def emit(text):
-        print(text, file=sys.stderr)
-
-    def label():
-        emit(
-            f"Session {session.id if session.save else 'temporary'} · {len(session.pairs)} prior answers · {proxy.model}"
-        )
-
-    label()
-    while True:
-        if args.command == "ask":
-            question = args.question
-        else:
-            try:
-                question = input("tiny › " if sys.stdin.isatty() else "").strip()
-            except EOFError:
-                return
-            if question in ("/exit", "/quit"):
-                return
-            if question == "/new":
-                session = Session(root, save=not args.no_save)
-                label()
-                continue
-            if not question:
-                continue
-        history = session.history()
-        if len(history) < len(session.pairs) * 2:
-            emit(f"  Using the most recent {len(history) // 2} conversation pairs")
-        writer = JournalWriter(root, "off" if args.no_save else args.journal)
-        answer = ask(
-            servers,
-            proxy,
-            question,
-            args.steps,
-            emit,
-            history=history,
-            extra=args.extra_steps,
-            trace=args.trace,
-            writer=writer,
-            live=args.live or sys.stderr.isatty(),
-            breakdown=args.tokens,
-        )
-        print(answer, flush=True)
-        session.append(question, answer)
-        try:
-            if writer.commit(session.id, question, answer):
-                emit(f"  KYB Journal · tiny-{session.id} · {writer.mode}")
-        except TinyError as exc:
-            emit(f"  ! {exc}")
-        if args.command == "ask":
-            return
+def arguments(argv):
+    cli = parser()
+    # Parse global options only. A quoted request occupies the command slot.
+    prefix = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    prefix.add_argument("--repo")
+    options(prefix)
+    prefix.add_argument("rest", nargs=argparse.REMAINDER)
+    parsed, unknown = prefix.parse_known_args(argv)
+    if (
+        not unknown
+        and len(parsed.rest) == 1
+        and parsed.rest[0] not in cli.command_names
+    ):
+        argv = [*argv[:-1], "ask", argv[-1]]
+    return cli.parse_args(argv)
 
 
 def main():
-    args = parser().parse_args()
+    args = arguments(sys.argv[1:])
     if args.command == "bench" and args.suite:
         from benchmarks.runner import run
 
@@ -209,13 +179,16 @@ def main():
         return
     if args.command == "tools":
         if args.group in (None, "prompt"):
-            print(system_prompt(True, True))
+            print(system_prompt(writable=not args.read_only))
             if args.group == "prompt":
                 return
-        initial = ("run",)
+        initial = ("run",) if args.read_only else ("run", "propose")
         for name in initial if args.group is None else (args.group,):
             guide = schema(
-                name, notes=not args.no_save and args.journal == "note", fast=True
+                name,
+                notes=not args.read_only
+                and not args.no_save
+                and args.journal == "note",
             )
             print(f"\n[{name}]\n{guide['function']['description']}")
         return
@@ -226,15 +199,6 @@ def main():
         return
     root = project(args.repo)
     print(f"Tiny · {clean(str(root))}", file=sys.stderr)
-    if args.command == "edit":
-        import editing
-
-        try:
-            editing.run(root, args)
-        finally:
-            if sys.stderr.isatty() and sys.stdout.isatty():
-                print("\a", end="", file=sys.stderr, flush=True)
-        return
     if args.command == "sessions":
         from datetime import datetime, timezone
 
@@ -273,7 +237,7 @@ def main():
                 if expected - server.names:
                     raise TinyError(f"Missing operations on {group}")
                 print(f"{group} · {len(TOOLS[group])} operations · OK")
-        elif args.command in (None, "ask"):
+        elif args.command in (None, "ask", "edit"):
             converse(args, root, servers)
         else:
             fields = " ".join(TOOLS[args.command][args.action]).split()
@@ -286,6 +250,12 @@ def main():
 
 
 if __name__ == "__main__":
+
+    def terminate(signum, frame):
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, terminate)
     try:
         main()
     except TinyError as exc:

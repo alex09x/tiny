@@ -23,6 +23,14 @@ def action(tool, op, **values):
     }
 
 
+def run_call(commands, ident="job"):
+    return {
+        "id": ident,
+        "type": "function",
+        "function": {"name": "run", "arguments": json.dumps({"commands": commands})},
+    }
+
+
 def reply(*calls, answer=None):
     return {
         "model": DEFAULT_MODEL,
@@ -94,20 +102,20 @@ class DialogTest(unittest.TestCase):
         self.assertFalse(supported("ant/claude-sonnet-5-6"))
         proxy.request = Mock(
             side_effect=[
-                reply(action("code", "outline", path=".")),
+                reply(run_call("outline .")),
                 reply(answer="verified"),
             ]
         )
         code = Mock(root=self.root)
         code.call.return_value = "source evidence"
         self.assertEqual(
-            ask({"code": code}, proxy, "why", 2, lambda _: None, fast=False), "verified"
+            ask({"code": code}, proxy, "why", 2, lambda _: None), "verified"
         )
         first, last = [c.args[1] for c in proxy.request.call_args_list]
         self.assertEqual(first["model"], DEFAULT_MODEL)
         self.assertEqual(
             {t["function"]["name"] for t in first["tools"]},
-            {"code", "git", "tools"},
+            {"run"},
         )
         self.assertEqual(first["tools"], last["tools"])
         self.assertNotIn("tool_choice", first)
@@ -127,15 +135,15 @@ class DialogTest(unittest.TestCase):
     def test_repeat_uses_original_result_and_extension_is_bounded(self):
         code = Mock(root=self.root)
         code.call.return_value = "unique snippet"
-        same = action("code", "outline", path=".")
-        grant = action("context", "extend", reason="more evidence")
+        same = run_call("outline .")
+        grant = run_call("extend more evidence", "grant")
         proxy = Mock()
         proxy.complete.side_effect = [
             reply(same, grant),
             reply(same, grant),
             reply(answer="answer"),
         ]
-        ask({"code": code}, proxy, "why", 2, lambda _: None, extra=1, fast=False)
+        ask({"code": code}, proxy, "why", 2, lambda _: None, extra=1)
         code.call.assert_called_once()
         packet = proxy.complete.call_args.args[0]
         text = str(packet)

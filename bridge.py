@@ -5,13 +5,11 @@
 
 """A small, closed set of read operations over two local MCP servers."""
 
-import json
 import os
-import select
 import shutil
-import subprocess
-import time
 from pathlib import Path
+
+from transport import TinyError, Transport
 
 SERVERS = {"code": ("prod-code", "mcp"), "journal": ("kyb", "journal", "mcp")}
 # Required arguments, optional arguments. Never forward a model-supplied tool name.
@@ -51,10 +49,6 @@ TOOLS = {
         "show": ("session", "start end"),
     },
 }
-
-
-class TinyError(Exception):
-    pass
 
 
 def clean(text):
@@ -201,15 +195,12 @@ def executable(root, command):
     return exe, env
 
 
-class Server:
+class Server(Transport):
     def __init__(self, root, group):
+        super().__init__(root, group)
         self.quick = False
-        self.root = root
-        self.group = group
-        self.process = None
-        self.pending = b""
-        self.counter = 0
         self.peers = {}
+        self.handles = {}
 
     def lane(self, index):
         # Each synchronous JSON-RPC pipe has one reader.
@@ -218,64 +209,16 @@ class Server:
         if index not in self.peers:
             self.peers[index] = type(self)(self.root, self.group)
         self.peers[index].quick = self.quick
+        self.peers[index].handles = self.handles
         return self.peers[index]
 
     def start(self):
-        if self.process:
+        if self.process is not None and self.process.poll() is None:
             return
+        self.disconnect()
         command, *args = SERVERS[self.group]
         exe, env = executable(self.root, command)
-        self.process = subprocess.Popen(
-            [exe, *args],
-            cwd=self.root,
-            env=env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            bufsize=0,
-        )
-        self.request(
-            "initialize",
-            {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": {"name": "tiny", "version": "0.1"},
-            },
-        )
-        self.write({"method": "notifications/initialized", "params": {}})
-        self.names = {t["name"] for t in self.request("tools/list", {})["tools"]}
-
-    def write(self, packet):
-        data = json.dumps({"jsonrpc": "2.0", **packet}).encode() + b"\n"
-        while data:
-            n = self.process.stdin.write(data)
-            if not n:
-                raise TinyError("MCP pipe closed")
-            data = data[n:]
-
-    def request(self, method, params, timeout=45):
-        self.counter += 1
-        self.write({"method": method, "id": self.counter, "params": params})
-        deadline = time.monotonic() + timeout
-        while True:
-            while b"\n" not in self.pending:
-                wait = deadline - time.monotonic()
-                if (
-                    wait <= 0
-                    or not select.select([self.process.stdout], [], [], wait)[0]
-                ):
-                    raise TinyError(f"{self.group} MCP timeout")
-                data = os.read(self.process.stdout.fileno(), 65536)
-                if not data or len(self.pending) + len(data) > 4_000_000:
-                    raise TinyError("Closed MCP pipe or oversized reply")
-                self.pending += data
-            line, self.pending = self.pending.split(b"\n", 1)
-            msg = json.loads(line)
-            if "method" in msg or msg.get("id") != self.counter:
-                continue
-            if "error" in msg:
-                raise TinyError(f"{self.group} MCP request failed")
-            return msg["result"]
+        self.connect(exe, args, env)
 
     def call(self, action, args):
         if self.group == "code" and action == "read" and args.get("detail") == "handle":
@@ -383,18 +326,4 @@ class Server:
         for peer in self.peers.values():
             peer.close()
         self.peers.clear()
-        p = self.process
-        if p:
-            p.stdin.close()
-            try:
-                p.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                p.terminate()
-                try:
-                    p.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    p.kill()
-                    p.wait()
-            p.stdout.close()
-            self.process = None
-            self.pending = b""
+        self.disconnect()

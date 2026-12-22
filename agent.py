@@ -15,9 +15,7 @@ from pathlib import Path
 
 import cache_report
 import compact as grouped
-import dispatcher
 import prefetch
-from batch import batch
 from bridge import TOOLS, Server, TinyError, clean, preview
 from timing import Timings
 from usage import Usage
@@ -39,28 +37,26 @@ def supported(model):
     return model in LOCAL_CLAUDE or model.startswith("pi/")
 
 
-def system_prompt(compact=False, fast=False):
-    if fast:
-        text = (HOME / "prompt-fast.md").read_text(encoding="utf-8").strip()
-        return text.replace("{{limit}}", str(grouped.LIMIT))
-    hint = (
-        f"Batch up to {grouped.LIMIT} independent lookups into one run per turn."
-        if compact
-        else "Batch up to four independent lookups per turn."
+def system_prompt(*, writable=False):
+    text = (HOME / "prompt-fast.md").read_text(encoding="utf-8").strip()
+    access = (
+        "Use propose only for a user request to change files. For explanations, questions "
+        "about how to fix something, or a no-change request, only read and answer. "
+        "Ask one question when the request is ambiguous. No shell. A proposal is a patch "
+        "against HEAD; never claim it changed the user's checkout."
+        if writable
+        else "This request is read-only. No edits or shell."
     )
-    return (
-        (HOME / ("prompt-compact.md" if compact else "prompt.md"))
-        .read_text(encoding="utf-8")
-        .strip()
-        .replace("{{batch}}", hint)
-    )
+    return text.replace("{{limit}}", str(grouped.LIMIT)) + "\n" + access
 
 
-def schema(group, *, notes=False, fast=False):
+def schema(group, *, notes=False):
     if group == "run":
-        return grouped.schema(notes, fast=fast)
-    if group == "tools":
-        return dispatcher.discovery(notes)
+        return grouped.schema(notes)
+    if group == "propose":
+        from edit_ops import proposal_tool
+
+        return proposal_tool()
     actions = ACTIONS if group == "context" else TOOLS[group]
     description = (HOME / "tools" / GUIDES[group]).read_text(encoding="utf-8").strip()
     if notes and group == "journal":
@@ -135,7 +131,6 @@ class Proxy:
         self.key = credential()
         self.notes = False
         self.catalog = None
-        self.fast = False
 
     def request(self, path, body=None):
         conn = http.client.HTTPConnection("127.0.0.1", 8317, timeout=90)
@@ -171,13 +166,11 @@ class Proxy:
 
     def turn(self, messages, *, final=False):
         body = {"model": self.model, "messages": messages, "stream": False}
-        if self.fast and self.model in LOCAL_CLAUDE:
+        if self.model in LOCAL_CLAUDE:
             body["reasoning_effort"] = "low"
         # A single answer-only call has no prefix to preserve.
         if not final or any(m["role"] == "tool" for m in messages):
-            body["tools"] = self.catalog or [
-                schema(k, notes=self.notes) for k in dispatcher.INITIAL
-            ]
+            body["tools"] = self.catalog or [schema("run", notes=self.notes)]
             if final:
                 body["tool_choice"] = "none"
         return self.request("chat/completions", body)
@@ -231,40 +224,41 @@ def ask(
     stats=None,
     live=False,
     breakdown=False,
-    compact=False,
-    fast=True,
-    draft=None,
+    propose=None,
+    patch_output=False,
 ):
     clock = Timings()
-    terms = prefetch.names(question) if fast and steps > 1 else []
-    compact = compact or fast
+    terms = prefetch.names(question) if steps > 1 else []
     if isinstance(servers.get("code"), Server):
-        servers["code"].quick = fast
-    if fast and steps > 1:
+        servers["code"].quick = True
+        servers["code"].handles = propose.handles if propose is not None else {}
+    if steps > 1 and "code" in servers and "git" in servers:
         question = prefetch.seed(servers, question, emit, stats)
         clock.prefetch = time.monotonic() - clock.started
     messages = [
-        {"role": "system", "content": draft or system_prompt(compact, fast)},
+        {
+            "role": "system",
+            "content": system_prompt(writable=propose is not None)
+            + (
+                " The user requested a patch. Use propose before summarizing, unless you need clarification."
+                if patch_output
+                else ""
+            ),
+        },
         *history,
         {"role": "user", "content": question},
     ]
     work = WorkingSet(steps, extra, terms=terms)
     accounting = Usage(len(history))
     proxy.notes = writer is not None and writer.mode == "note"
-    proxy.fast = fast
-    runs = grouped.Runs() if compact else None
-    proxy.catalog = [
-        schema(k, notes=proxy.notes, fast=fast)
-        for k in (("run",) if runs else dispatcher.INITIAL)
-    ]
+    runs = grouped.Runs()
+    proxy.catalog = [schema("run", notes=proxy.notes)]
+    if propose is not None:
+        proxy.catalog.append(schema("propose"))
 
     def dispatch(clients, call, log):
         if call["function"].get("name") == "tools":
-            if runs:
-                return grouped.guide(call, proxy.notes)
-            guide = dispatcher.describe(call, schema, proxy.notes)
-            log("  tools.describe")
-            return guide
+            return grouped.guide(call, proxy.notes)
         return invoke(clients, call, log)
 
     start = clock.started
@@ -282,20 +276,21 @@ def ask(
         if work.checklist:
             meter += "\nCurrent checklist: " + work.checklist
         if final:
-            meter += (
-                " Final edit JSON only."
-                if draft
-                else " Final answer now. No tools. Summarize verified evidence and state what is missing."
-            )
+            meter += " Final answer now. No tools. Summarize verified evidence and state what is missing."
         elif turn == work.steps - 1:
-            meter += " Last chance for tools. Prefer answering now."
+            meter += (
+                " Last chance for tools. Submit any requested patch now."
+                if propose
+                else " Last chance for tools. Prefer answering now."
+            )
         # Keep the prefix stable across turns for provider caching. Session
         # storage only sees the original question and the final answer.
         last = messages[-1]
         messages[-1]["content"] = last["content"] + "\n\n" + meter
-        packet = runs.packet(messages) if runs else [dict(m) for m in messages]
+        packet = runs.packet(messages)
         result = clock.request(proxy, packet, final)
-        message = result["choices"][0]["message"]
+        choice = result["choices"][0]
+        message = choice["message"]
         usage = result.get("usage") or {}
         last_input = usage.get("prompt_tokens") or 0
         cached += (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
@@ -313,12 +308,13 @@ def ask(
                 **accounting.export(),
                 **clock.export(),
             )
-            stats["operations"] = sum(runs.operations.values()) if runs else calls_seen
+            stats["operations"] = sum(runs.operations.values())
             stats["lookups"] = work.lookups
             stats["reused"] = work.hits
-            if runs:
-                stats["operation_counts"] = dict(runs.operations)
-                stats["rejected"] = runs.errors
+            stats["operation_counts"] = dict(runs.operations)
+            stats["rejected"] = runs.errors
+        if choice.get("finish_reason") in ("length", "max_tokens", "content_filter"):
+            raise TinyError("Incomplete model response: " + choice["finish_reason"])
         current = accounting.steps[-1]
         summary = cache_report.summary(accounting.steps)
         if live:
@@ -342,34 +338,25 @@ def ask(
             )
         if trace:
             emit(f"  {meter} tools={'off' if final else 'on'}")
-        if not calls:
-            if live or trace or breakdown or fast:
-                emit(clock.display())
-            if not (breakdown or trace):
-                emit(cache_report.totals_line(summary))
-            if runs:
-                emit(
-                    f"  {turn} model turns · {calls_seen} run calls · {sum(runs.operations.values())} operations · {work.lookups} lookups · {work.hits} reused · {runs.errors} rejected"
+        answer = message.get("content")
+        if calls:
+            if final:
+                raise TinyError(
+                    "The model returned tool calls despite the final answer request"
                 )
-            if breakdown or trace:
-                emit(accounting.display())
-            answer = message.get("content")
-            if not isinstance(answer, str) or not answer.strip():
-                raise TinyError("Empty model reply")
-            return clean(answer)
-        if final:
-            raise TinyError(
-                "The model returned tool calls despite the final answer request"
+            if len(calls) > 4:
+                raise TinyError("Too many calls in one turn")
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": message.get("content"),
+                    "tool_calls": calls,
+                }
             )
-        if len(calls) > 4:
-            emit("  ! Only the first four tool calls will run")
-            calls = calls[:4]
-        messages.append({"role": "assistant", "content": None, "tool_calls": calls})
-        calls_seen += len(calls)
-        if stats is not None:
-            stats["tools"] = calls_seen
-        tool_start = time.monotonic()
-        if runs:
+            calls_seen += len(calls)
+            if stats is not None:
+                stats["tools"] = calls_seen
+            tool_start = time.monotonic()
             runs.execute(
                 messages,
                 work,
@@ -380,12 +367,32 @@ def ask(
                 trace or live,
                 dispatch,
                 writer,
+                propose=propose,
             )
             clock.update(tool_start, stats)
-            continue
-        resolved = [dispatcher.resolve(c) for c in calls]
-        messages.extend(
-            batch(work, servers, resolved, turn, emit, trace or live, dispatch, writer)
+            if stats is not None:
+                stats.update(
+                    operations=sum(runs.operations.values()),
+                    operation_counts=dict(runs.operations),
+                    rejected=runs.errors,
+                )
+            if not (propose and propose.closed and propose.data and not propose.error):
+                continue
+            if not patch_output and not (
+                propose.report.status == "passed" and propose.summary
+            ):
+                continue
+            answer = propose.summary or "Patch prepared."
+        emit(clock.display())
+        if not (breakdown or trace):
+            emit(cache_report.totals_line(summary))
+        emit(
+            f"  {turn} model turns · {calls_seen} tool calls · {sum(runs.operations.values())} operations · {work.lookups} lookups · {work.hits} reused · {runs.errors} rejected · {runs.operations['propose']} proposals"
         )
-        clock.update(tool_start, stats)
+        if breakdown or trace:
+            emit(accounting.display())
+        if not isinstance(answer, str) or not answer.strip():
+            raise TinyError("Empty model reply")
+        return clean(answer)
+
     raise TinyError("Invalid turn budget")

@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from agent import Busy, Proxy, ask, invoke, schema, system_prompt
 from bridge import TOOLS, Server, TinyError, tool_input
 from knowledge import Knowledge, scoped_context
+from test_dialog import run_call
 
 project = runpy.run_path(str(Path(__file__).with_name("tiny")))["project"]
 
@@ -77,15 +78,13 @@ class TinyTest(unittest.TestCase):
     def test_journal_text_never_enters_the_model_history(self):
         proxy = Mock(model="test")
         proxy.complete.side_effect = [
-            reply(tool_calls=[call("journal", "search", q="why")]),
+            reply(tool_calls=[run_call("search why")]),
             reply(content="Done"),
         ]
         journal = Mock()
         journal.call.return_value = '[{"first_prompt":"private-text"}]'
         terminal = []
-        answer = ask(
-            {"journal": journal}, proxy, "question", 3, terminal.append, fast=False
-        )
+        answer = ask({"journal": journal}, proxy, "question", 3, terminal.append)
         history = json.dumps(proxy.complete.call_args.args[0])
         self.assertIn("private-text", str(terminal))
         self.assertNotIn("private-text", history)
@@ -93,7 +92,7 @@ class TinyTest(unittest.TestCase):
         self.assertEqual(answer, "Done")
 
     def test_guides_are_from_tiny_and_cover_the_allowed_actions(self):
-        (self.root / "prompt.md").write_text("foreign instructions")
+        (self.root / "prompt-fast.md").write_text("foreign instructions")
         self.assertNotIn("foreign instructions", system_prompt())
         for group, names in TOOLS.items():
             tool = schema(group)["function"]
@@ -184,13 +183,11 @@ class TinyTest(unittest.TestCase):
 
     def test_question_has_a_hard_limit(self):
         proxy = Mock(model="test")
-        proxy.complete.return_value = reply(
-            tool_calls=[call("code", "outline", path=".")]
-        )
+        proxy.complete.return_value = reply(tool_calls=[run_call("outline .")])
         code = Mock(root=self.root)
         code.call.return_value = str(self.root) + "/main.py"
         with self.assertRaises(TinyError):
-            ask({"code": code}, proxy, "question", 2, lambda s: None, fast=False)
+            ask({"code": code}, proxy, "question", 2, lambda s: None)
         self.assertEqual(proxy.complete.call_count, 2)
         self.assertEqual(code.call.call_count, 1)
         self.assertNotIn(str(self.root), json.dumps(proxy.complete.call_args.args[0]))

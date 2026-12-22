@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import bench
 from agent import DEFAULT_MODEL, ask
 from cache_report import context_line, summary
-from test_dialog import action, reply
+from test_dialog import reply, run_call
 from usage import Usage
 
 
@@ -124,10 +124,7 @@ class CacheReportTest(unittest.TestCase):
             if final:
                 return reply(answer="done")
             return reply(
-                *(
-                    action("code", "symbols", query=f"q{len(messages)}-{i}")
-                    for i in range(4)
-                )
+                *(run_call(f"symbols q{len(messages)}-{i}", str(i)) for i in range(4))
             )
 
         proxy.complete.side_effect = complete
@@ -143,7 +140,6 @@ class CacheReportTest(unittest.TestCase):
             lines.append,
             live=True,
             stats=data,
-            fast=False,
         )
         self.assertEqual(len(messages), 4)
         for older, newer in pairwise(messages):
