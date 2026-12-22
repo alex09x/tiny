@@ -1,0 +1,134 @@
+# Tiny — experimental code and journal harness
+# Copyright (c) Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+
+"""Run a local regression suite with fixed short answers. Never save its conversations."""
+
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+from agent import DEFAULT_MODEL, Proxy, ask, supported
+from bridge import TinyError, clean
+
+QUESTION = "Use the tools to verify the answer in this checkout. Return exactly one line: <value> | <repository-relative source path>. No quotes or line numbers. Express numbers in decimal digits without separators. Do not consult tests or benchmark files. If evidence is missing, return ?. "
+
+
+def configure(commands):
+    cli = commands.add_parser(
+        "bench", help="score project questions with fixed answers"
+    )
+    cli.add_argument(
+        "--list", action="store_true", help="show questions without model requests"
+    )
+    cli.add_argument("--case", action="append", default=[], help="case ID, repeatable")
+    cli.add_argument(
+        "--model", action="append", default=[], help="compare pinned models"
+    )
+    cli.add_argument("--steps", type=int, choices=range(1, 13), default=4)
+    cli.add_argument(
+        "--json", action="store_true", help="include replies and per-case numbers"
+    )
+
+
+def suite(root):
+    if (root / "agent.py").is_file() and (root / "tiny").is_file():
+        path = Path(__file__).resolve().parent / "benchmarks" / "tiny.json"
+    else:
+        folder = Path.home() / ".local" / "share" / "tiny" / "benchmarks"
+        path = folder / f"{root.name}.json"
+        if not path.is_file():
+            raise TinyError("No questions for this checkout. Try --suite smoke.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def matches(reply, expected, source):
+    value, sep, path = reply.strip().replace("`", "").partition("|")
+    if not sep:
+        return False
+    path = re.sub(r":\d+(?:-\d+)?$", "", path.strip().removeprefix("./"))
+    return value.strip() == expected and path == source
+
+
+def trial(model, servers, case, steps):
+    key, q, expected, source = case
+    stats = {"tokens": 0, "cached": 0, "tools": 0, "turns": 0, "input": 0}
+    start = time.monotonic()
+    error = None
+    answer = ""
+    try:
+        answer = ask(
+            servers, Proxy(model), QUESTION + q, steps, lambda _: None, stats=stats
+        )
+    except (TinyError, OSError, KeyError, TypeError, ValueError) as exc:
+        error = (
+            clean(str(exc))[:160] if isinstance(exc, TinyError) else type(exc).__name__
+        )
+    return {
+        "case": key,
+        "model": model,
+        "pass": matches(answer, expected, source),
+        "seconds": round(time.monotonic() - start, 2),
+        **stats,
+        "error": error,
+        "answer": answer,
+    }
+
+
+def summary(model, records):
+    sums = {
+        k: sum(row[k] for row in records)
+        for k in ("tokens", "cached", "input", "tools", "turns", "seconds")
+    }
+    sums["seconds"] = round(sums["seconds"], 2)
+    return {
+        "model": model,
+        "correct": sum(row["pass"] for row in records),
+        "cases": len(records),
+        "errors": sum(bool(r["error"]) for r in records),
+        **sums,
+    }
+
+
+def run(root, servers, args):
+    cases = suite(root)
+    if args.case:
+        unknown = set(args.case) - {row[0] for row in cases}
+        if unknown:
+            raise TinyError("Unknown case. See tiny bench --list")
+        cases = [row for row in cases if row[0] in args.case]
+    if args.list:
+        for key, q, _, _ in cases:
+            print(f"{key:12} {q}")
+        return
+    models = args.model or [DEFAULT_MODEL]
+    if any(not supported(model) for model in models):
+        raise TinyError("Use a pinned model from tiny models")
+    results = []
+    totals = []
+    for model in models:
+        group = []
+        for case in cases:
+            row = trial(model, servers, case, args.steps)
+            group.append(row)
+            results.append(row)
+            status = row["error"] or ("pass" if row["pass"] else "miss")
+            print(
+                f"{model} {row['case']:12} {status} · {row['seconds']}s · {row['tokens']} tokens",
+                file=sys.stderr,
+            )
+        totals.append(summary(model, group))
+    if args.json:
+        print(json.dumps({"results": results, "summary": totals}, ensure_ascii=False))
+    else:
+        print(
+            "model                      correct  tokens  seconds  cache/input   tools   errors"
+        )
+        for row in totals:
+            ratio = f"{row['cached'] / row['input']:.0%}" if row["input"] else "?"
+            print(
+                f"{row['model']:26} {row['correct']:>2}/{row['cases']:<3} {row['tokens']:>8}  {row['seconds']:>6}   {ratio:>8} {row['tools']:>7} {row['errors']:>7}"
+            )

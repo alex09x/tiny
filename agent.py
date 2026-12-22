@@ -13,11 +13,13 @@ import sys
 import time
 from pathlib import Path
 
+from batch import batch
 from bridge import TOOLS, TinyError, clean, preview
 from working import ACTIONS, WorkingSet
 
 HOME = Path(__file__).resolve().parent
 GUIDES = {
+    "git": "git.md",
     "code": "prod-code.md",
     "journal": "kyb-journal.md",
     "kyb": "kyb.md",
@@ -34,9 +36,15 @@ def system_prompt():
     return (HOME / "prompt.md").read_text(encoding="utf-8").strip()
 
 
-def schema(group):
+def schema(group, *, notes=False):
     actions = ACTIONS if group == "context" else TOOLS[group]
     description = (HOME / "tools" / GUIDES[group]).read_text(encoding="utf-8").strip()
+    if notes and group == "journal":
+        actions = {**actions, "note": ("text", "")}
+        description += (
+            "\n"
+            + (HOME / "tools" / "journal-note.md").read_text(encoding="utf-8").strip()
+        )
     fields = {}
     for action, (required, optional) in actions.items():
         spec = " ".join([*required.split(), *(f"[{k}]" for k in optional.split())])
@@ -46,7 +54,9 @@ def schema(group):
         description = description.replace(marker, f"- {action}({spec}) —")
         for name in (required + " " + optional).split():
             fields[name] = {
-                "type": "integer" if name in ("line", "start", "end") else "string"
+                "type": "integer"
+                if name in ("line", "start", "end", "character")
+                else "string"
             }
     return {
         "type": "function",
@@ -97,6 +107,7 @@ class Proxy:
         self.model = model or DEFAULT_MODEL
         self.fallback = None if model else "pi/gpt-6-luna"
         self.key = credential()
+        self.notes = False
 
     def request(self, path, body=None):
         conn = http.client.HTTPConnection("127.0.0.1", 8317, timeout=90)
@@ -133,7 +144,7 @@ class Proxy:
     def turn(self, messages, *, final=False):
         body = {"model": self.model, "messages": messages, "stream": False}
         if not final:
-            body["tools"] = [schema(k) for k in GUIDES]
+            body["tools"] = [schema(k, notes=self.notes) for k in GUIDES]
         return self.request("chat/completions", body)
 
 
@@ -171,15 +182,30 @@ def invoke(servers, call, emit):
     return data.replace(str(servers[group].root), ".")
 
 
-def ask(servers, proxy, question, steps, emit, *, history=(), extra=0, trace=False):
+def ask(
+    servers,
+    proxy,
+    question,
+    steps,
+    emit,
+    *,
+    history=(),
+    extra=0,
+    trace=False,
+    writer=None,
+    stats=None,
+    live=False,
+):
     messages = [
         {"role": "system", "content": system_prompt()},
         *history,
         {"role": "user", "content": question},
     ]
     work = WorkingSet(steps, extra)
+    proxy.notes = writer is not None and writer.mode == "note"
     start = time.monotonic()
     tokens = cached = last_input = turn = 0
+    total_input = calls_seen = 0
     while turn < work.steps:
         turn += 1
         final = turn == work.steps
@@ -189,6 +215,8 @@ def ask(servers, proxy, question, steps, emit, *, history=(), extra=0, trace=Fal
             f"{tokens} total, {cached} cached. {work.size()} result chars, "
             f"{work.hits} duplicates, {work.trimmed} evictions, {time.monotonic() - start:.1f}s.]"
         )
+        if work.checklist:
+            meter += "\nCurrent checklist: " + work.checklist
         if final:
             meter += " Final answer now. No tools. Summarize verified evidence and state what is missing."
         elif turn == work.steps - 1:
@@ -204,11 +232,35 @@ def ask(servers, proxy, question, steps, emit, *, history=(), extra=0, trace=Fal
         last_input = usage.get("prompt_tokens") or 0
         cached += (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
         tokens += usage.get("total_tokens") or 0
+        total_input += last_input
+        if stats is not None:
+            stats.update(
+                tokens=tokens,
+                cached=cached,
+                turns=turn,
+                input=stats.get("input", 0) + last_input,
+            )
         model = clean(str(result.get("model") or proxy.model))
-        emit(
-            f"· {model}  {turn}/{work.steps}  input {last_input or '?'}  "
-            f"total {tokens or '?'}  cache {cached}  {time.monotonic() - start:.1f}s"
-        )
+        if live:
+
+            def bar(fraction):
+                n = min(16, round(16 * fraction))
+                return "█" * n + "░" * (16 - n)
+
+            ratio = cached / max(total_input, 1)
+            emit(
+                f"╭─ {model} · step {turn}/{work.steps} · {time.monotonic() - start:.1f}s\n"
+                f"│ input {last_input:,} tokens · total {tokens:,} · tools {calls_seen} · reused {work.hits}\n"
+                f"│ cache   {bar(ratio)} {ratio:.0%} of input\n"
+                f"╰ results {bar(work.size() / work.budget)} {work.size():,}/{work.budget:,} chars"
+            )
+            if work.checklist:
+                emit("  " + work.checklist)
+        else:
+            emit(
+                f"· {model}  {turn}/{work.steps}  input {last_input or '?'}  "
+                f"total {tokens or '?'}  cache {cached}  {time.monotonic() - start:.1f}s"
+            )
         if trace:
             emit(f"  {meter} tools={'off' if final else 'on'}")
         calls = message.get("tool_calls") or []
@@ -225,10 +277,10 @@ def ask(servers, proxy, question, steps, emit, *, history=(), extra=0, trace=Fal
             emit("  ! Only the first four tool calls will run")
             calls = calls[:4]
         messages.append({"role": "assistant", "content": None, "tool_calls": calls})
-        for call in calls:
-            messages.append(
-                work.handle(
-                    call, lambda c=call: invoke(servers, c, emit), turn, emit, trace
-                )
-            )
+        calls_seen += len(calls)
+        if stats is not None:
+            stats["tools"] = calls_seen
+        messages.extend(
+            batch(work, servers, calls, turn, emit, trace or live, invoke, writer)
+        )
     raise TinyError("Invalid turn budget")

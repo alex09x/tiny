@@ -13,8 +13,10 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import bench
 from agent import DEFAULT_MODEL, GUIDES, Proxy, ask, schema, supported, system_prompt
 from bridge import TOOLS, Server, TinyError, clean, preview
+from history import Git, JournalWriter
 from knowledge import Knowledge
 from sessions import Session, listing
 
@@ -34,6 +36,18 @@ def options(cli, child=False):
     def default(value):
         return argparse.SUPPRESS if child else value
 
+    cli.add_argument(
+        "--journal",
+        choices=("off", "note", "answer"),
+        default=default(os.getenv("TINY_JOURNAL", "note")),
+        help="local KYB capture mode (default note, --no-save disables it)",
+    )
+    cli.add_argument(
+        "--live",
+        action="store_true",
+        default=default(False),
+        help="show the live turn and cache dashboard",
+    )
     target = cli.add_mutually_exclusive_group()
     target.add_argument(
         "--continue",
@@ -81,6 +95,7 @@ def parser():
     )
     options(cli)
     commands = cli.add_subparsers(dest="command")
+    bench.configure(commands)
     commands.add_parser("sessions", help="list local conversations for this checkout")
     guides = commands.add_parser("tools", help="print the instructions the model sees")
     guides.add_argument("group", nargs="?", choices=[*GUIDES, "prompt"])
@@ -97,7 +112,7 @@ def parser():
         for action, (required, optional) in actions.items():
             op = sub.add_parser(action)
             for key in required.split():
-                op.add_argument(key, type=int if key == "line" else str)
+                op.add_argument(key, type=int if key in ("line", "character") else str)
             for key in optional.split():
                 op.add_argument(
                     "--" + key, type=int if key in ("start", "end") else str
@@ -143,6 +158,7 @@ def converse(args, root, servers):
         history = session.history()
         if len(history) < len(session.pairs) * 2:
             emit(f"  Using the most recent {len(history) // 2} conversation pairs")
+        writer = JournalWriter(root, "off" if args.no_save else args.journal)
         answer = ask(
             servers,
             proxy,
@@ -152,9 +168,16 @@ def converse(args, root, servers):
             history=history,
             extra=args.extra_steps,
             trace=args.trace,
+            writer=writer,
+            live=args.live or sys.stderr.isatty(),
         )
         print(answer, flush=True)
         session.append(question, answer)
+        try:
+            if writer.commit(session.id, question, answer):
+                emit(f"  KYB Journal · tiny-{session.id} · {writer.mode}")
+        except TinyError as exc:
+            emit(f"  ! {exc}")
         if args.command == "ask":
             return
 
@@ -166,7 +189,9 @@ def main():
             print(system_prompt())
         for name in GUIDES:
             if args.group in (None, name):
-                print(f"\n[{name}]\n{schema(name)['function']['description']}")
+                print(
+                    f"\n[{name}]\n{schema(name, notes=not args.no_save and args.journal == 'note')['function']['description']}"
+                )
         return
     if args.command == "models":
         for row in Proxy(None).request("models")["data"]:
@@ -183,21 +208,26 @@ def main():
             print(ident, stamp.astimezone().isoformat(timespec="seconds"))
         return
     servers = {
-        group: Knowledge(root) if group == "kyb" else Server(root, group)
-        for group in TOOLS
+        "kyb": Knowledge(root),
+        "git": Git(root),
+        "code": Server(root, "code"),
+        "journal": Server(root, "journal"),
     }
     try:
-        if args.command == "doctor":
+        if args.command == "bench":
+            bench.run(root, servers, args)
+        elif args.command == "doctor":
             for group, server in servers.items():
-                if group == "kyb":
+                if group in {"kyb", "git"}:
                     server.check()
-                    print("kyb · read-only client found · server not queried")
+                    print(f"{group} · read-only client found · server not queried")
                     continue
                 server.start()
                 expected = {f"{group}_{name}" for name in TOOLS[group]}
+                expected.discard("code_location")
                 if expected - server.names:
                     raise TinyError(f"Missing operations on {group}")
-                print(f"{group} · {len(expected)} operations · OK")
+                print(f"{group} · {len(TOOLS[group])} operations · OK")
         elif args.command in (None, "ask"):
             converse(args, root, servers)
         else:

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from bridge import TinyError, clean
 
 ACTIONS = {
+    "checklist": ("text", ""),
     "list": ("", ""),
     "drop": ("id", ""),
     "summarize": ("id text", ""),
@@ -41,6 +42,8 @@ class WorkingSet:
         self.entries = {}
         self.seen = {}
         self.hits = 0
+        self.failures = {}
+        self.checklist = ""
         self.trimmed = 0
 
     def size(self):
@@ -81,6 +84,12 @@ class WorkingSet:
                 )
                 or "No results yet"
             )
+        if action == "checklist":
+            text = args["text"]
+            if not isinstance(text, str) or len(text) > 600:
+                raise TinyError("A checklist is at most 600 characters")
+            self.checklist = clean(text).strip()
+            return "Checklist updated for this question."
         if action == "extend":
             if not isinstance(args["reason"], str) or not args["reason"].strip():
                 raise TinyError("Provide a reason")
@@ -111,6 +120,7 @@ class WorkingSet:
 
     def handle(self, call, run, turn, emit, trace=False):
         message = {"role": "tool", "tool_call_id": call["id"]}
+        key = None
         try:
             fn = call["function"]
             args = json.loads(fn["arguments"])
@@ -123,6 +133,13 @@ class WorkingSet:
             if group == "context":
                 message["content"] = self.control(args)
                 emit(f"  context.{args['action']} · {message['content'][:120]}")
+            elif key in self.failures:
+                self.hits += 1
+                message["content"] = (
+                    self.failures[key]
+                    + " Same query skipped. Refine the query or choose another tool."
+                )
+                emit(f"  ↳ {group} · previous failure reused")
             elif key in self.seen:
                 entry = self.entries[self.seen[key]]
                 self.hits += 1
@@ -141,5 +158,7 @@ class WorkingSet:
         except (TypeError, KeyError, ValueError, TinyError) as exc:
             why = str(exc) if isinstance(exc, TinyError) else "Invalid tool arguments"
             message["content"] = f"Cannot run tool: {why}"
+            if key is not None and key[0] != "context":
+                self.failures[key] = message["content"]
             emit(f"  ! {clean(why)}")
         return message

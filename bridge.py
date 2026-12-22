@@ -16,11 +16,18 @@ from pathlib import Path
 SERVERS = {"code": ("prod-code", "mcp"), "journal": ("kyb", "journal", "mcp")}
 # Required arguments, optional arguments. Never forward a model-supplied tool name.
 TOOLS = {
+    "git": {
+        "history": ("path", ""),
+        "blame": ("path line", ""),
+        "show": ("revision", ""),
+        "diff": ("revision path", ""),
+    },
     "kyb": {"context": ("", "topic")},
     "code": {
         "outline": ("path", ""),
         "symbols": ("query", "path"),
         "definition": ("symbol", "path start end"),
+        "location": ("path line character", "start end"),
         "references": ("symbol", "path"),
         "callers": ("symbol", "path"),
         "search": ("query", "path"),
@@ -58,7 +65,7 @@ def tool_input(root, group, action, args):
         raise TinyError("Check required and optional arguments")
     data = dict(args)
     for k, v in data.items():
-        if k in ("line", "start", "end"):
+        if k in ("line", "start", "end", "character"):
             if type(v) is not int or not 1 <= v <= 10_000_000:
                 raise TinyError("Expected a positive integer")
         elif (
@@ -86,6 +93,8 @@ def tool_input(root, group, action, args):
                 raise TinyError("Cannot inspect hidden paths, flags or links")
         if not current.exists():
             raise TinyError("No such project path")
+        if group == "git" and not current.is_file():
+            raise TinyError("Choose one tracked file")
         data["path"] = str(path)
     if "session" in data and (
         data["session"].startswith((".", "-"))
@@ -98,6 +107,8 @@ def tool_input(root, group, action, args):
         data["limit"] = 5 if action == "search" else 10
     if action == "outline":
         data.update(max_items=60, max_bytes=6000)
+    if group == "code" and action == "location":
+        return "code_definition", data
     return f"{group}_{action}", data
 
 
@@ -122,6 +133,15 @@ class Server:
         self.process = None
         self.pending = b""
         self.counter = 0
+        self.peers = {}
+
+    def lane(self, index):
+        # Each synchronous JSON-RPC pipe has one reader.
+        if index == 0:
+            return self
+        if index not in self.peers:
+            self.peers[index] = Server(self.root, self.group)
+        return self.peers[index]
 
     def start(self):
         if self.process:
@@ -189,9 +209,16 @@ class Server:
         if name not in self.names:
             raise TinyError(f"MCP server does not offer {name}")
         result = self.request("tools/call", {"name": name, "arguments": params})
-        if result.get("isError"):
-            raise TinyError(f"{name} failed")
         text = "\n".join(x["text"] for x in result["content"] if x["type"] == "text")
+        if self.group == "code" and "is ambiguous (" in text[:250].lower():
+            return (
+                preview(text[:1600])
+                + "\nUse code.location(path line character) from one candidate."
+            )
+        if result.get("isError"):
+            raise TinyError(
+                f"{name} failed. Check the identifier and file before retrying."
+            )
         if bounds:
             selected = []
             for line in text.splitlines():
@@ -209,6 +236,9 @@ class Server:
         return text if self.group == "journal" else preview(text)
 
     def close(self):
+        for peer in self.peers.values():
+            peer.close()
+        self.peers.clear()
         p = self.process
         if p:
             p.stdin.close()

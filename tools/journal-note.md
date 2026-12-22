@@ -1,0 +1,1 @@
+- note — Optionally stage one verified, durable project decision with file evidence in the local journal. No private data, guesses, credentials or raw tool output. Maximum 700 characters.

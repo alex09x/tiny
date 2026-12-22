@@ -1,8 +1,8 @@
 # Tiny
 
-Tiny is a read-only experiment for exploring a Git project. `prod-code mcp` looks
-up code, `kyb journal mcp` reads local history and `kyb context` retrieves shared
-knowledge for the project.
+Tiny explores a Git project without editing source files. `prod-code mcp` looks
+up code, Git provides commit history, `kyb journal mcp` reads local sessions
+and `kyb context` retrieves shared project knowledge.
 Each command starts in the nearest Git checkout and closes its servers when it exits.
 
 ## Try it
@@ -24,6 +24,11 @@ tiny code definition main --path src/main.py
 tiny journal recent
 tiny journal search 'retry delay'
 tiny journal why src/main.py 42
+tiny git blame src/main.py 42
+tiny git history src/main.py
+tiny git show HEAD
+tiny git diff HEAD~1 src/main.py
+tiny ask --live 'Trace a decision from Git history to the current code.'
 tiny models
 tiny ask --trace 'Where is a retry scheduled? Cite the relevant code.'
 tiny ask --continue 'What happens if the model is unavailable?'
@@ -32,7 +37,7 @@ tiny ask --no-save --steps 6 --extra-steps 3 'Trace how a candidate reaches revi
 
 Paths are relative to the project root, even from subdirectories. To choose another
 checkout explicitly, use `tiny --repo /path/to/project doctor`. Tiny reads the existing
-journal. It does not install hooks or import conversations.
+journal. It never installs hooks or backfills earlier conversations.
 A new project can have an empty journal.
 
 ## Conversations
@@ -48,6 +53,21 @@ next question includes up to eight recent pairs and 24,000 characters.
 The model can quote code or knowledge in an answer. Use `--no-save` to keep
 a conversation in memory only. Local session files persist until removed.
 
+## Local KYB Journal
+
+Choose a mode with `--journal` or `TINY_JOURNAL`. Tiny writes only through the
+local journal client after a completed answer. It never writes to shared KYB.
+
+- `note` (default) lets the model stage one short project decision. A later
+  note in the same question replaces the staged text. No note means no entry.
+- `answer` records the question and final answer, without separate tool logs.
+- `off` disables journal recording. `--no-save` disables both journal and
+  conversation storage. All benchmark runs use this behavior.
+
+Use `tiny journal recent` and `tiny journal digest tiny-SESSION_ID` to inspect
+entries. Treat notes as unverified, model-written evidence. A note or answer
+can contain sensitive project information. Use `--no-save` for sensitive work.
+
 ## How Tiny chooses a source
 
 The model chooses tools during `ask`. `tiny tools` prints the system prompt and
@@ -61,9 +81,9 @@ for documented decisions. Direct CLI queries select the source explicitly.
 
 ## What leaves the machine
 
-- `doctor`, `tools`, `code`, `journal` and `kyb` do not call a generative model. The normal prod-code
+- `doctor`, `tools`, `code`, `git`, `journal` and `kyb` do not call a generative model. The normal prod-code
   mirror and LAN build-node configuration still apply to code queries.
-- `ask` sends your question, selected source snippets and requested project KYB entries through the local CLIProxyAPI
+- `ask` sends your question, selected source and Git excerpts and requested project KYB entries through the local CLIProxyAPI
   endpoint at `127.0.0.1:8317/v1`. The proxy can forward them to a hosted model.
   Keep secrets out of questions and only use projects approved for that provider.
 - The KYB client receives the Git root and an optional topic. Tiny requires an
@@ -83,7 +103,7 @@ for documented decisions. Direct CLI queries select the source explicitly.
 ## Scope
 
 Tiny exposes only the operations listed by `tiny tools`.
-No model-controlled shell, command execution, edits, tests or workspace override.
+No model-controlled shell, custom commands, source edits, tests or workspace override.
 This is a tool allowlist, not a sandbox for the installed MCP servers.
 Each question has six model turns by default. Set `--steps` between 1 and 12.
 The last turn always requests an answer without tools. With just one turn
@@ -100,4 +120,27 @@ remain in process memory until the current question ends. A large function
 can be read in slices with `tiny code definition SYMBOL --path FILE --start 80 --end 120`.
 Answers go to stdout. Progress, traces and local journal excerpts go to stderr.
 
-Run the focused tests with `prod-code exec --no-pull -- python3 -B -m unittest -v test_tiny`.
+The model selects individual operations. Up to four independent reads run
+concurrently. Results return in request order. Identical failures are reused
+within the question. For ambiguous names use `code.location` with one-based
+line and character. `context.checklist` tracks open questions in the active
+turn loop. `--live` shows progress and arguments and is automatic on a terminal.
+
+## Benchmarks
+
+Run from Tiny (5 questions). The English questions check focused
+code and history lookups. Each case requires both a value and its source path.
+They do not measure general coding quality. Keep the target revision fixed
+when comparing runs. Each case gets fresh context and a pinned model.
+
+```sh
+tiny bench --list
+tiny bench --case model --case pairs
+tiny bench --model claude-sonnet-5-6 --model claude-opus-5-6
+tiny bench --steps 4 --json
+```
+
+Only `--list` avoids model calls. Each model runs every selected case.
+JSON output includes answers, time, turns, requested tool calls and token
+counts. The cache fraction uses input tokens as its denominator. Run focused
+tests with `prod-code exec --no-pull -- python3 -B -m unittest -v test_experiment`.

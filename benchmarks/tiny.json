@@ -1,0 +1,7 @@
+[
+  ["model","Which identifier is Tiny's DEFAULT_MODEL?","claude-sonnet-5-6","agent.py"],
+  ["fallback","What fallback model does Tiny's default Proxy use?","pi/gpt-6-luna","agent.py"],
+  ["pairs","How many question and answer pairs may Session.history return at most?","8","sessions.py"],
+  ["chars","What is the HISTORY_CHARS limit on conversation context?","24000","sessions.py"],
+  ["preview","How many characters does bridge.preview keep before the truncation marker?","6000","bridge.py"]
+]
