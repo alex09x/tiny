@@ -29,6 +29,7 @@ REST = {
 }
 FIXED = {
     "read": ("code", "read", "path"),
+    "grab": ("code", "read", "path"),
     "outline": ("code", "outline", "path"),
     "symbols": ("code", "symbols", "query path?"),
     "refs": ("code", "references", "symbol path?"),
@@ -150,7 +151,7 @@ def parse(line):
     elif name in FIXED:
         group, action, spec = FIXED[name]
         if (
-            name in ("def", "at", "read")
+            name in ("def", "at", "read", "grab")
             and words
             and re.fullmatch(r"\d+:\d+", words[-1])
         ):
@@ -165,6 +166,8 @@ def parse(line):
             )
         if name == "sig":
             args["detail"] = "signature"
+        if name == "grab":
+            args["detail"] = "handle"
     else:
         raise TinyError("Unknown Tiny command. Use only the documented names.")
     return group, {"action": action, **args}, cap

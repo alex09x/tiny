@@ -285,7 +285,11 @@ def ask(
         if work.checklist:
             meter += "\nCurrent checklist: " + work.checklist
         if final:
-            meter += " Final answer now. No tools. Summarize verified evidence and state what is missing."
+            meter += (
+                " Final edit JSON only."
+                if draft
+                else " Final answer now. No tools. Summarize verified evidence and state what is missing."
+            )
         elif turn == work.steps - 1:
             meter += " Last chance for tools. Prefer answering now."
         # Keep the prefix stable across turns for provider caching. Session

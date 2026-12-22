@@ -121,6 +121,7 @@ def parser():
         "edit", help="draft a patch in a disposable HEAD worktree"
     )
     edit.add_argument("question")
+    edit.add_argument("--test", metavar="NAME", help="narrow affected tests by name")
     options(edit, child=True)
     for group, actions in TOOLS.items():
         group_cli = commands.add_parser(group, help=f"query {group} without a model")
@@ -223,7 +224,11 @@ def main():
     if args.command == "edit":
         import editing
 
-        editing.run(root, args)
+        try:
+            editing.run(root, args)
+        finally:
+            if sys.stderr.isatty() and sys.stdout.isatty():
+                print("\a", end="", file=sys.stderr, flush=True)
         return
     if args.command == "sessions":
         from datetime import datetime, timezone

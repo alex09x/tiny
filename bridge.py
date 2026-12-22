@@ -278,6 +278,10 @@ class Server:
             return msg["result"]
 
     def call(self, action, args):
+        if self.group == "code" and action == "read" and args.get("detail") == "handle":
+            from edit_flow import grab
+
+            return grab(self, args)
         name, params = tool_input(self.root, self.group, action, args)
         if self.quick and name in ("code_references", "code_definition"):
             params["budget_ms"] = 1600
