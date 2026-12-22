@@ -1,0 +1,160 @@
+# Tiny — experimental code and journal harness
+# Copyright (c) Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+
+"""Tests for the frozen pack. No model calls or downloads."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from benchmarks import DATA, apply_patch, cases, checkout, git
+from benchmarks.grade import grade, rust, verdict
+from benchmarks.report import aggregate, compare, delta
+from benchmarks.runner import contract, export, usage
+from bridge import TinyError
+
+
+class FrozenPack(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        self.repo = self.d / "project"
+
+    def test_corpus_and_grader_sizes(self):
+        projects = json.loads((DATA / "projects.json").read_text())
+        tasks = cases("v1") + cases("bugs")
+        self.assertEqual(len({t["id"] for t in tasks}), 28)
+        self.assertEqual(sum(t["checks"] for t in tasks), 174)
+        self.assertEqual(len(cases("smoke")), 7)
+        for task in tasks:
+            if "tests" in task:
+                texts = [projects[task["project"]][name] for name in task["tests"]]
+                texts.append(task.get("hidden", ""))
+                self.assertEqual(
+                    sum(text.count("def test_") for text in texts), task["checks"]
+                )
+            if task["group"] == "prod-code":
+                self.assertRegex(task["commit"], "^[0-9a-f]{40}$")
+        with self.assertRaises(TinyError):
+            cases("smoke", ["B1"])
+
+    def test_fresh_git_and_history(self):
+        (task,) = cases("v1", ["Q04"])
+        other = self.d / "second"
+        for dest in (self.repo, other):
+            checkout(dest, task, self.d)
+            self.assertEqual(git(dest, "status", "--porcelain"), b"")
+            self.assertIn(b"CAP = 45", git(dest, "show", "HEAD~1:policy.py"))
+            self.assertIn(b"CAP = 60", git(dest, "show", "HEAD:policy.py"))
+        self.assertEqual(
+            git(self.repo, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD")
+        )
+
+    def test_export_excludes_answers_and_hidden_tests(self):
+        tasks = cases("v1", ["M03", "Q04"])
+        export(tasks, self.d, self.repo, contract(tasks, 6, 1))
+        exported = json.loads((self.repo / "tasks.json").read_text())
+        self.assertEqual(set(exported["tasks"][0]), {"id", "question", "output"})
+        self.assertNotIn("test_hidden.py", git(self.repo / "M03", "ls-files").decode())
+        self.assertNotIn("test_old_module_removed", json.dumps(exported))
+
+    def test_tampered_test_and_empty_patch_are_rejected(self):
+        (task,) = cases("v1", ["R01"])
+        checkout(self.repo, task, self.d)
+        self.assertTrue(apply_patch(self.repo, task, b""))
+        self.assertTrue(apply_patch(self.repo, task, b"invalid"))
+        (self.repo / task["tests"][0]).write_text("# no tests")
+        diff = git(self.repo, "diff")
+        checkout(self.d / "fresh", task, self.d)
+        self.assertEqual(apply_patch(self.d / "fresh", task, diff), "unexpected path")
+
+    def test_strict_answers_and_html(self):
+        (task,) = cases("v1", ["Q02"])
+        self.assertEqual(
+            grade(self.d, task, b"[true,false,true,true]")["status"], "pass"
+        )
+        for wrong in (b"[1,0,1,1]", b"answer: [true,false,true,true]", b"{}"):
+            self.assertEqual(grade(self.d, task, wrong)["status"], "fail")
+        (html,) = cases("v1", ["W01"])
+        checkout(self.repo, html, self.d)
+        path = self.repo / "index.html"
+        page = (
+            path.read_text()
+            .replace("<button ", '<button type="button" ')
+            .replace("<section ", '<section aria-label="Verification results" ')
+        )
+        path.write_text(page)
+        diff = git(self.repo, "diff")
+        fresh = self.d / "fresh"
+        checkout(fresh, html, self.d)
+        self.assertEqual(grade(fresh, html, diff), verdict(4, 4))
+
+    def test_turn_accounting_covers_repair(self):
+        text = "  2 model turns · 1 run calls · 3 operations\nTokens · in 1,010 · out 4 · total 1,014\n  cached reads 800 · writes 10\n"
+        totals = usage(text * 2)
+        self.assertEqual(
+            (totals["tokens"], totals["cached"], totals["new_input"]), (2028, 1600, 420)
+        )
+        self.assertEqual(totals["retries"], 1)
+        self.assertEqual(usage(text + "Tokens · in 3 · out 1 · total 4"), {})
+        self.assertEqual(usage("no counters"), {})
+        phase = "Time · initial reads 1.15s · model 4.00s · tools 0.30s · total 5.45s\n"
+        self.assertEqual(usage((phase + text) * 2)["initial_seconds"], 2.3)
+
+    def test_baseline_must_match_and_cost_pairs_only_passes(self):
+        tasks = cases("v1", ["R01", "Q02"])
+        info = contract(tasks, 6, 1)
+
+        def row(k, status, n):
+            return {
+                "id": k,
+                "status": status,
+                "model": "p",
+                "attempt": 1,
+                "tokens": n,
+                "turns": 3,
+                "seconds": 6,
+                "checks": 1,
+                "passed": int(status == "pass"),
+            }
+
+        old = {
+            "models": ["p"],
+            "contract": info,
+            "results": [row("Q02", "pass", 100), row("R01", "pass", 1000)],
+        }
+        file = self.d / "old.json"
+        file.write_text(json.dumps(old))
+        self.assertEqual(compare(file, info, ["p"]), old)
+        for bad in [
+            info | {"steps": 8},
+            info | {"data": "other"},
+            info | {"grader": "other"},
+        ]:
+            with self.assertRaises(TinyError):
+                compare(file, bad, ["p"])
+        with self.assertRaises(TinyError):
+            compare(file, info, ["other"])
+        now = old | {"results": [row("Q02", "pass", 70), row("R01", "fail", 2)]}
+        (result,) = delta(now, old)
+        self.assertEqual(result["both_passed"], 1)
+        self.assertEqual(result["tokens_percent"], -30)
+        self.assertIn("pass→fail", result["transitions"][0])
+        self.assertEqual(aggregate(now["results"])["failures"], 1)
+        file.write_text(json.dumps(old | {"results": old["results"] * 2}))
+        with self.assertRaises(TinyError):
+            compare(file, info, ["p"])
+
+    def test_unavailable_is_not_a_wrong_answer(self):
+        (task,) = cases("bugs", ["B1"])
+        with patch("benchmarks.grade.remote") as run:
+            run.return_value.stdout = "node refused"
+            run.return_value.stderr = ""
+            self.assertEqual(rust(self.d, task)["status"], "error")
+            run.return_value.stdout = "test result: ok. 0 passed; 0 failed;"
+            self.assertEqual(rust(self.d, task)["status"], "error")

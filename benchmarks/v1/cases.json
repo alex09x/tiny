@@ -1,0 +1,344 @@
+[
+  {
+    "id": "R01",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in pages.py. Return how many pages are required to hold all items, including a partial final page. The empty list needs zero pages. items is a nonnegative count. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "pages.py"
+    ],
+    "tests": [
+      "tests/test_pages.py"
+    ],
+    "smoke": true,
+    "checks": 7
+  },
+  {
+    "id": "R02",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in lease.py. The boolean lease is valid only with a true owner flag, a timestamp (zero is valid), no clock reversal and age strictly below the configured TTL. last can be None. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "lease.py"
+    ],
+    "tests": [
+      "tests/test_lease.py"
+    ],
+    "checks": 7
+  },
+  {
+    "id": "R03",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in bill.py. Preferred customers get a discount only on the portion above the floor. Round the discount to the nearest cent with halves rounding up. Regular customers pay the full amount. cents is nonnegative. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "bill.py"
+    ],
+    "tests": [
+      "tests/test_bill.py"
+    ],
+    "checks": 8
+  },
+  {
+    "id": "R04",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in wrap.py. A daily interval includes its start, excludes its end and may wrap past midnight. Equal endpoints mean the entire day. Inputs are valid integer hours. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "wrap.py"
+    ],
+    "tests": [
+      "tests/test_wrap.py"
+    ],
+    "checks": 9
+  },
+  {
+    "id": "R05",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in backoff.py. Use linear backoff as a lower bound even if the server hints a smaller delay. Ignore missing (None) or negative hints. Only the computed backoff is capped. A larger server hint must be respected. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "backoff.py"
+    ],
+    "tests": [
+      "tests/test_backoff.py"
+    ],
+    "checks": 8
+  },
+  {
+    "id": "R06",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in overlap.py. Intervals [a,b) and [c,d) are individually valid. Pad only the second one on both sides by the configured amount and return the nonnegative length of the intersection. No special case for empty intervals. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "overlap.py"
+    ],
+    "tests": [
+      "tests/test_overlap.py"
+    ],
+    "checks": 7
+  },
+  {
+    "id": "R07",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in tokens.py. Apply refill for completed periods up to capacity before spending. Negative elapsed time gives no refill. Spending beyond the balance must not cause negative balances. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "tokens.py"
+    ],
+    "tests": [
+      "tests/test_tokens.py"
+    ],
+    "checks": 7
+  },
+  {
+    "id": "R08",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in nearest.py. Select the closer value, regardless of input order. Use the imported tie preference to select the lower or higher numeric value when distances are equal. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "nearest.py"
+    ],
+    "tests": [
+      "tests/test_nearest.py"
+    ],
+    "checks": 6
+  },
+  {
+    "id": "R09",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in shard.py. Return the exclusive end position (absolute, not relative) of a zero-based shard. Clamp to the input span starting at first with length count. Out-of-range negative indices return first. count is nonnegative. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "shard.py"
+    ],
+    "tests": [
+      "tests/test_shard.py"
+    ],
+    "checks": 7
+  },
+  {
+    "id": "R10",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in quorum.py. Return a boolean. Require at least the configured number of active voters and a strict majority of active votes in favor. Abstentions are excluded. Inputs are valid counts. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "quorum.py"
+    ],
+    "tests": [
+      "tests/test_quorum.py"
+    ],
+    "checks": 7
+  },
+  {
+    "id": "R11",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in offset.py. Round to the nearest grid point anchored at the configured origin. Halfway values round toward positive infinity even below the origin. step is positive. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "offset.py"
+    ],
+    "tests": [
+      "tests/test_offset.py"
+    ],
+    "checks": 9
+  },
+  {
+    "id": "R12",
+    "group": "repair",
+    "project": "expressions",
+    "question": "Bug in fresh.py. Freshness is boolean. Use the default only for None. Zero disables freshness. Negative overrides mean never expire. Cap positive overrides at the maximum. Expiration itself is stale. Future creation times always fail. Inspect the implementation and its imported policy. Replace only the marked return expression. Edit the actual file. Keep the function name, signature, imports and policy constants intact. Use only integer arithmetic, comparisons, booleans, conditionals, None, min/max/abs and existing variables. No new functions.",
+    "allow": [
+      "fresh.py"
+    ],
+    "tests": [
+      "tests/test_fresh.py"
+    ],
+    "checks": 9
+  },
+  {
+    "id": "M01",
+    "group": "multi",
+    "project": "M01",
+    "question": "Delivery times in the request are milliseconds. Correct both the HTTP adapter and the persisted job scheduler to convert to whole seconds by rounding up, including subsecond requests. A missing value uses 2500 ms and explicit zero is immediate. Negative values are immediate. Edit the actual Python source. Preserve the existing tests and configuration. Use only the standard library. Finish with a brief summary.",
+    "allow": [
+      "adapter.py",
+      "scheduler.py"
+    ],
+    "tests": [
+      "tests/test_adapter.py",
+      "tests/test_scheduler.py"
+    ],
+    "hidden": "def test_0():\n    from adapter import timeout; assert timeout({})==3\n\ndef test_1():\n    from scheduler import ready_at; assert ready_at(8,{\"ms\":-1})==8\n\ndef test_2():\n    from scheduler import ready_at; assert ready_at(12,{\"ms\":0})==12\n\ndef test_3():\n    from adapter import timeout; assert timeout({\"ms\":1000})==1\n\ndef test_4():\n    from adapter import timeout; assert timeout({\"ms\":1001})==2\n\ndef test_5():\n    from adapter import timeout; assert timeout({\"ms\":-1100})==0\n\n",
+    "checks": 9
+  },
+  {
+    "id": "M02",
+    "group": "multi",
+    "project": "M02",
+    "question": "Extract tag normalization into a new tags.py module with normalize(value). It must strip leading and trailing whitespace, casefold, collapse internal whitespace to one dash, and preserve existing dashes. Both existing key builders must delegate to it and keep their prefixes. Edit the actual Python source. Preserve the existing tests and configuration. Use only the standard library. Finish with a brief summary.",
+    "allow": [
+      "search_key.py",
+      "store_key.py",
+      "tags.py"
+    ],
+    "tests": [
+      "tests/test_search_key.py",
+      "tests/test_store_key.py"
+    ],
+    "hidden": "def test_0():\n    import tags; assert tags.normalize(\"  Straße  42 \")==\"strasse-42\"\n\ndef test_1():\n    import tags; assert tags.normalize(\" A--B \")==\"a--b\"\n\ndef test_2():\n    import tags; assert tags.normalize(\"  \")==\"\"\n\ndef test_3():\n    import search_key; assert search_key.make(\"  Foo\\tBAR \")==\"q:foo-bar\"\n\ndef test_4():\n    import store_key; assert store_key.make(\"Straße  \\nBAZ\")==\"db:strasse-baz\"\n\n",
+    "checks": 7
+  },
+  {
+    "id": "M03",
+    "group": "multi",
+    "project": "M03",
+    "question": "Move legacy_tax.py to taxes.py and update both import styles throughout the application. Keep the old module absent. Make charge round positive fractional cents up using integer arithmetic. Do not change the rate or public function names. Edit the actual Python source. Preserve the existing tests and configuration. Use only the standard library. Finish with a brief summary.",
+    "allow": [
+      "basket.py",
+      "invoice.py",
+      "legacy_tax.py",
+      "taxes.py"
+    ],
+    "tests": [
+      "tests/test_basket.py",
+      "tests/test_invoice.py"
+    ],
+    "hidden": "def test_0():\n    from taxes import charge; assert charge(100)==7\n\ndef test_1():\n    from taxes import charge; assert charge(0)==0\n\ndef test_2():\n    from basket import grand; assert grand(101)==109\n\ndef test_3():\n    from invoice import fee; assert fee(200)==14\n\ndef test_4():\n    from taxes import charge; assert charge(10**20+1)==7*10**18+1\n\n\ndef test_old_module_removed():\n    from pathlib import Path\n    assert not Path(\"legacy_tax.py\").exists()\n",
+    "checks": 8
+  },
+  {
+    "id": "M04",
+    "group": "multi",
+    "project": "M04",
+    "question": "An explicit false feature flag gets lost in two places. Fix the loader and the serializer. Missing or None means inherit the default in the loader and omit enabled in the serializer. Explicit True or False must survive a round trip. Preserve the name field. Edit the actual Python source. Preserve the existing tests and configuration. Use only the standard library. Finish with a brief summary.",
+    "allow": [
+      "loader.py",
+      "serializer.py"
+    ],
+    "tests": [
+      "tests/test_loader.py",
+      "tests/test_serializer.py"
+    ],
+    "hidden": "def test_0():\n    from loader import enabled; assert enabled({},False) is False\n\ndef test_1():\n    from loader import enabled; assert enabled({\"enabled\":None}) is True\n\ndef test_2():\n    from serializer import encode; assert encode(\"foo\",None)=={\"name\":\"foo\"}\n\ndef test_3():\n    from loader import enabled; from serializer import encode; assert enabled(encode(\"f\",False),True) is False\n\ndef test_4():\n    from loader import enabled; from serializer import encode; assert enabled(encode(\"f\",True),False) is True\n\n",
+    "smoke": true,
+    "checks": 7
+  },
+  {
+    "id": "M05",
+    "group": "multi",
+    "project": "M05",
+    "question": "Support the paused status end to end. Persist it as wire code 3, preserving all old mappings and unknown-value behavior. Paused jobs can transition only to running or done, running jobs can now pause. Paused is not terminal. Preserve all existing transitions. Edit the actual Python source. Preserve the existing tests and configuration. Use only the standard library. Finish with a brief summary.",
+    "allow": [
+      "codec.py",
+      "job.py"
+    ],
+    "tests": [
+      "tests/test_codec.py",
+      "tests/test_job.py"
+    ],
+    "hidden": "def test_0():\n    from codec import dump,load; assert dump(\"oops\")==-1 and load(8)==\"unknown\"\n\ndef test_1():\n    from codec import dump,load; assert [dump(load(i)) for i in range(4)]==[0,1,2,3]\n\ndef test_2():\n    from job import can_move; assert can_move(\"paused\",\"done\") and can_move(\"paused\",\"running\")\n\ndef test_3():\n    from job import can_move; assert not can_move(\"new\",\"paused\") and not can_move(\"paused\",\"paused\")\n\ndef test_4():\n    from job import can_move; assert can_move(\"running\",\"done\") and can_move(\"new\",\"running\")\n\ndef test_5():\n    from job import terminal; assert terminal(\"done\") and terminal(\"bogus\")\n\n",
+    "checks": 9
+  },
+  {
+    "id": "M06",
+    "group": "multi",
+    "project": "M06",
+    "question": "Finish the offset pagination change. Make fetch(items, offset, limit) return (rows, next_offset) with next_offset None for the last page and the first unread index otherwise. A non-positive limit or negative offset must return ([], None). Adapt both consumers to preserve their public return shapes. count_first must use the actual row count. Edit the actual Python source. Preserve the existing tests and configuration. Use only the standard library. Finish with a brief summary.",
+    "allow": [
+      "pages.py",
+      "public_api.py",
+      "stats_api.py"
+    ],
+    "tests": [
+      "tests/test_pages.py",
+      "tests/test_public_api.py",
+      "tests/test_stats_api.py"
+    ],
+    "hidden": "def test_0():\n    from pages import fetch; assert fetch([1,2],0,2)==([1,2],None)\n\ndef test_1():\n    from pages import fetch; assert fetch([1,2],0,0)==([],None)\n\ndef test_2():\n    from pages import fetch; assert fetch([1,2],-1,1)==([],None)\n\ndef test_3():\n    from pages import fetch; assert fetch(list(range(7)),3,2)==([3,4],5)\n\ndef test_4():\n    from public_api import view; assert view([1,2,3],2,5)=={\"rows\":[3]}\n\ndef test_5():\n    from stats_api import count_first; assert count_first([1,2,3],-1)==0\n\n",
+    "checks": 10
+  },
+  {
+    "id": "S01",
+    "group": "shell",
+    "project": "assets",
+    "question": "Fix report.sh so it prints exactly one literal line per positional argument, preserving whitespace, leading dashes, empty arguments and glob characters. Keep it POSIX sh and preserve the executable bit. Do not run the script.",
+    "allow": [
+      "report.sh"
+    ],
+    "smoke": true,
+    "checks": 4
+  },
+  {
+    "id": "W01",
+    "group": "web",
+    "project": "assets",
+    "question": "In index.html give the results section an accessible name of \"Verification results\", and set type=\"button\" on both buttons. Do not remove content. No scripts or styles.",
+    "allow": [
+      "index.html"
+    ],
+    "smoke": true,
+    "checks": 4
+  },
+  {
+    "id": "W02",
+    "group": "web",
+    "project": "assets",
+    "question": "Restyle the run report by editing style.css only. Design a centered, refined dark navy card with mint accents, a small letterspaced eyebrow, a strong heading and three equal stat tiles with numbers above labels. Right-align two clearly distinct buttons with visible keyboard focus. Make the layout work down to 320px with no horizontal overflow. Use only CSS, no external assets. Preserve all text.",
+    "allow": [
+      "style.css"
+    ],
+    "smoke": true,
+    "checks": 11
+  },
+  {
+    "id": "Q01",
+    "group": "lookup",
+    "project": "reader",
+    "question": "Which file defines the default delay used by due in dispatch.py? Give a JSON array [project-relative filename, default as an integer].",
+    "expected": [
+      "policy.py",
+      17
+    ],
+    "checks": 1
+  },
+  {
+    "id": "Q02",
+    "group": "trace",
+    "project": "reader",
+    "question": "Trace dispatch.due for these four independent records at time 70. All have at=10. (1) queued and hint=75, (2) waiting and hint=1, (3) queued without hint, (4) queued and hint=60. Return a JSON array of four booleans in order.",
+    "expected": [
+      true,
+      false,
+      true,
+      true
+    ],
+    "smoke": true,
+    "checks": 1
+  },
+  {
+    "id": "Q03",
+    "group": "lookup",
+    "project": "reader",
+    "question": "Does this checkout define a network retry count anywhere? Give only a JSON object with key count and its integer value, or JSON null as the value when absent. Do not infer it from other limits.",
+    "expected": {
+      "count": null
+    },
+    "checks": 1
+  },
+  {
+    "id": "Q04",
+    "group": "history",
+    "project": "reader",
+    "question": "Use Git history to find the previous and current value of CAP in the active policy.py imported by dispatch.py. Give a JSON array of two integers, oldest first.",
+    "expected": [
+      45,
+      60
+    ],
+    "previous": {
+      "policy.py": "READY = \"queued\"\nDEFAULT = 17\nCAP = 45\n\n\ndef delay(item):\n    return min(item.get(\"hint\", DEFAULT), CAP)\n"
+    },
+    "smoke": true,
+    "checks": 1
+  }
+]

@@ -1,0 +1,65 @@
+# Tiny Bench v1
+
+Run the quick suite from any directory.
+
+```sh
+tiny bench --suite smoke
+tiny bench --suite v1 --json > baseline.json
+tiny bench --suite v1 --compare baseline.json
+```
+
+The second command records a baseline. Use a new output name each time. A failed case still produces a report. A nonzero exit signals a failed case (1) or an infrastructure error (2). Progress goes to stderr. Tiny does not save conversations, journal notes, raw model replies or full build logs for these runs. The ordinary prod-code mirrors and temporary checkout checkpoints still apply.
+
+| Suite | Tasks | Checks | Contents |
+| --- | ---: | ---: | --- |
+| smoke | 7 | 35 | A fixed subset of v1 covering edits, web, shell, dependencies and history |
+| v1 | 25 | 164 | All local fixtures |
+| bugs | 3 | 10 | Public prod-code regressions on pinned snapshots |
+
+List questions without making requests. Case IDs are stable. Repeat a noisy case or compare pinned models with the same budget.
+
+```sh
+tiny bench --suite v1 --list
+tiny bench --suite v1 --case Q04 --repeat 3
+tiny bench --suite smoke --model claude-sonnet-5-6 --model claude-opus-5-6
+```
+
+## What gets measured
+
+The runner exercises the installed checkout's actual `tiny edit` and `tiny ask` commands with a fresh Git checkout for every attempt. Each trial pins one local proxy route, with six turns for v1 or eight for bugs. A repair shares the same turn budget. The runner rotates model order between tasks and repetitions. Set `--steps` explicitly to study another budget. Use the same prod-code node, proxy configuration and load when comparing latency. Cache hits and model outputs can vary.
+
+The JSON includes the suite and grader fingerprints, Git revisions, prod-code version, per-case verdicts, input, cached input, new input, output, tools, turns and timing. The timer starts at CLI launch and includes Tiny's own checks. Independent grading has its own timer. Token totals include cached reads and are not a bill. Missing metrics stay unknown. `passed_every_time` counts tasks passing every repetition.
+
+`--compare` rejects different case sets, fixture or grader hashes, model lists and turn or repeat budgets. It reports pass/fail transitions and percentage changes on paired successes only. A negative time or token change is a reduction. Inspect failures and errors first. The suite is a regression set, not evidence of performance on unseen tasks.
+
+## Fixtures and isolation
+
+- R01–R12 require a single return-expression repair. Tests exercise 91 boundary conditions.
+- M01–M06 modify multiple files. The 50 checks include 34 hidden checks. They exercise timeouts, normalization, module migration, flag round trips, a state machine and pagination.
+- Q01–Q04 cover ambiguous filenames, tracing, missing information and two commits of Git history. Answers must parse as the requested JSON with the correct types.
+- S01 checks an executable shell script and its argument handling. W01 checks HTML semantics and preserved text. W02 measures layout at 920 and 320 pixels and checks keyboard focus. It does not judge visual taste.
+
+Only the visible fixture is sent to the harness. Source changes must stay in the allowed files. Hidden tests arrive after the candidate patch. The checker grades the patch independently even if Tiny's internal tests were skipped. Python and shell checks need a Linux prod-code worker with Python 3, Bubblewrap and user namespaces. They run without network access in the checker. If a node lacks these tools, select a compatible worker with the usual `PROD_CODE_PIN_NODE` setting. Tiny's own checks use the project's tools, including pytest when detected. For W02 install `agent-browser` and its browser locally. A fresh browser session serves the fixture over loopback with scripting and external resources disabled.
+
+### Historical bugs
+
+```sh
+tiny --repo /path/to/prod-code bench --suite bugs --json > bugs.json
+```
+
+Use a full local clone of [prod-code](https://github.com/alex09x/prod-code). Git exports the pinned commit into a temporary repository without later history. Your checkout and index stay untouched. This suite needs a compatible Rust toolchain, Mitts and Python with `tarfile.data_filter`. The verifier runs only the named Rust library tests with `--locked`.
+
+- [#2348](https://github.com/alex09x/prod-code/issues/2348) uses the pre-fix tree plus the exact dependency-only lockfile patch needed to reproduce the regression. Five existing tests use the `issue_1813` filter.
+- [#2370](https://github.com/alex09x/prod-code/issues/2370) has three held-out checks for Bun path filtering and failure parsing.
+- [#1855](https://github.com/alex09x/prod-code/issues/1855) covers only Cargo package name quoting with two held-out tests.
+
+## Other harnesses
+
+```sh
+tiny bench --suite v1 --export ./inputs
+tiny bench --suite v1 --replay ./answers --json > scores.json
+```
+
+Export writes a new directory with `tasks.json` and a separate Git repository for each case. Give each harness only its own copy and the corresponding question. Save answers as `Q01.answer`, etc. Save edits as Git-compatible unified diffs such as `M02.diff` against the exported HEAD, including new files. Replay takes the same `--case` selection. It needs no model key and reports quality without inventing token or timing data. Use only trusted submissions: builds and tests can run code on the build node.
+
+The JSON files in `v1/` are frozen together with their checksum. To change an input, expected result, grading policy or allowed scope, publish a new version and take a new baseline. Keep the previous results.

@@ -202,6 +202,11 @@ def converse(args, root, servers):
 
 def main():
     args = parser().parse_args()
+    if args.command == "bench" and args.suite:
+        from benchmarks.runner import run
+
+        run(args)
+        return
     if args.command == "tools":
         if args.group in (None, "prompt"):
             print(system_prompt(True, True))

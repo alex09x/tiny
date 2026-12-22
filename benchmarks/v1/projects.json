@@ -1,0 +1,98 @@
+{
+  "expressions": {
+    "backoff.py": "from backoff_policy import *\n\n\ndef backoff(attempt, hint):\n    base = STEP * max(1, attempt)\n    return min(CAP, hint or base)  # fix here\n",
+    "backoff_policy.py": "STEP = 11\nCAP = 80\nMIN_WAIT = 7\n",
+    "bill.py": "from bill_policy import *\n\n\ndef bill(cents, preferred):\n    base = max(0, cents - FLOOR)\n    return cents - base * RATE // SCALE  # fix here\n",
+    "bill_policy.py": "RATE = 1250\nSCALE = 10000\nFLOOR = 380\n",
+    "fresh.py": "from fresh_policy import *\n\n\ndef fresh(created, now, override):\n    return now-created < (override or DEFAULT_TTL)  # fix here\n",
+    "fresh_policy.py": "DEFAULT_TTL = 35\nMAX_TTL = 95\n",
+    "lease.py": "from lease_policy import *\n\n\ndef lease(now, last, owner):\n    return owner and now-last <= TTL  # fix here\n",
+    "lease_policy.py": "TTL = 41\n",
+    "nearest.py": "from nearest_policy import *\n\n\ndef nearest(left, right, point):\n    dl = abs(left-point)\n    dr = abs(right-point)\n    return left if dl <= dr else right  # fix here\n",
+    "nearest_policy.py": "PREFER_LOW = True\n",
+    "offset.py": "from offset_policy import *\n\n\ndef offset(value, step):\n    delta = value - ORIGIN\n    return ORIGIN + delta // step * step  # fix here\n",
+    "offset_policy.py": "ORIGIN = 7\n",
+    "overlap.py": "from overlap_policy import *\n\n\ndef overlap(a, b, c, d):\n    return max(0, min(b,d)-max(a,c))  # fix here\n",
+    "overlap_policy.py": "PAD = 3\n",
+    "pages.py": "from pages_policy import *\n\n\ndef pages(items):\n    return items // SIZE  # fix here\n",
+    "pages_policy.py": "SIZE = 17\n",
+    "pyproject.toml": "[tool.pytest.ini_options]\npythonpath=[\".\"]\n",
+    "quorum.py": "from quorum_policy import *\n\n\ndef quorum(voters, yes, abstain):\n    active = voters - abstain\n    return yes*2 >= voters  # fix here\n",
+    "quorum_policy.py": "MIN_VOTES = 3\n",
+    "scratch.txt": "original\n",
+    "shard.py": "from shard_policy import *\n\n\ndef shard(first, count, index):\n    offset = index * WIDTH\n    return min(WIDTH, count-offset)  # fix here\n",
+    "shard_policy.py": "WIDTH = 6\n",
+    "tests/test_backoff.py": "from backoff import backoff\n\ndef test_backoff_0():\n    value = backoff(*[0, None])\n    assert type(value) is int and value==11\n\ndef test_backoff_1():\n    value = backoff(*[3, -2])\n    assert type(value) is int and value==33\n\ndef test_backoff_2():\n    value = backoff(*[2, 0])\n    assert type(value) is int and value==22\n\ndef test_backoff_3():\n    value = backoff(*[1, 19])\n    assert type(value) is int and value==19\n\ndef test_backoff_4():\n    value = backoff(*[4, 19])\n    assert type(value) is int and value==44\n\ndef test_backoff_5():\n    value = backoff(*[8, 84])\n    assert type(value) is int and value==84\n\ndef test_backoff_6():\n    value = backoff(*[14, None])\n    assert type(value) is int and value==80\n\ndef test_backoff_7():\n    value = backoff(*[10, 24])\n    assert type(value) is int and value==80\n",
+    "tests/test_bill.py": "from bill import bill\n\ndef test_bill_0():\n    value = bill(*[1000, False])\n    assert type(value) is int and value==1000\n\ndef test_bill_1():\n    value = bill(*[0, True])\n    assert type(value) is int and value==0\n\ndef test_bill_2():\n    value = bill(*[380, True])\n    assert type(value) is int and value==380\n\ndef test_bill_3():\n    value = bill(*[383, True])\n    assert type(value) is int and value==383\n\ndef test_bill_4():\n    value = bill(*[384, True])\n    assert type(value) is int and value==383\n\ndef test_bill_5():\n    value = bill(*[392, True])\n    assert type(value) is int and value==390\n\ndef test_bill_6():\n    value = bill(*[400, True])\n    assert type(value) is int and value==397\n\ndef test_bill_7():\n    value = bill(*[580, True])\n    assert type(value) is int and value==555\n",
+    "tests/test_fresh.py": "from fresh import fresh\n\ndef test_fresh_0():\n    value = fresh(*[0, 0, 0])\n    assert type(value) is bool and value==False\n\ndef test_fresh_1():\n    value = fresh(*[0, 35, None])\n    assert type(value) is bool and value==False\n\ndef test_fresh_2():\n    value = fresh(*[0, 34, None])\n    assert type(value) is bool and value==True\n\ndef test_fresh_3():\n    value = fresh(*[1, 1000, -1])\n    assert type(value) is bool and value==True\n\ndef test_fresh_4():\n    value = fresh(*[5, 4, -1])\n    assert type(value) is bool and value==False\n\ndef test_fresh_5():\n    value = fresh(*[0, 95, 300])\n    assert type(value) is bool and value==False\n\ndef test_fresh_6():\n    value = fresh(*[0, 94, 300])\n    assert type(value) is bool and value==True\n\ndef test_fresh_7():\n    value = fresh(*[5, 9, 4])\n    assert type(value) is bool and value==False\n\ndef test_fresh_8():\n    value = fresh(*[1, 2, 3])\n    assert type(value) is bool and value==True\n",
+    "tests/test_lease.py": "from lease import lease\n\ndef test_lease_0():\n    value = lease(*[1, None, True])\n    assert type(value) is bool and value==False\n\ndef test_lease_1():\n    value = lease(*[4, 0, True])\n    assert type(value) is bool and value==True\n\ndef test_lease_2():\n    value = lease(*[41, 0, True])\n    assert type(value) is bool and value==False\n\ndef test_lease_3():\n    value = lease(*[42, 2, True])\n    assert type(value) is bool and value==True\n\ndef test_lease_4():\n    value = lease(*[9, 9, False])\n    assert type(value) is bool and value==False\n\ndef test_lease_5():\n    value = lease(*[3, 6, True])\n    assert type(value) is bool and value==False\n\ndef test_lease_6():\n    value = lease(*[8, 8, True])\n    assert type(value) is bool and value==True\n",
+    "tests/test_nearest.py": "from nearest import nearest\n\ndef test_nearest_0():\n    value = nearest(*[10, 2, 6])\n    assert type(value) is int and value==2\n\ndef test_nearest_1():\n    value = nearest(*[2, 10, 6])\n    assert type(value) is int and value==2\n\ndef test_nearest_2():\n    value = nearest(*[-8, -2, -5])\n    assert type(value) is int and value==-8\n\ndef test_nearest_3():\n    value = nearest(*[2, 11, 10])\n    assert type(value) is int and value==11\n\ndef test_nearest_4():\n    value = nearest(*[9, 2, 8])\n    assert type(value) is int and value==9\n\ndef test_nearest_5():\n    value = nearest(*[4, 4, 3])\n    assert type(value) is int and value==4\n",
+    "tests/test_offset.py": "from offset import offset\n\ndef test_offset_0():\n    value = offset(*[7, 6])\n    assert type(value) is int and value==7\n\ndef test_offset_1():\n    value = offset(*[10, 6])\n    assert type(value) is int and value==13\n\ndef test_offset_2():\n    value = offset(*[4, 6])\n    assert type(value) is int and value==7\n\ndef test_offset_3():\n    value = offset(*[3, 6])\n    assert type(value) is int and value==1\n\ndef test_offset_4():\n    value = offset(*[-2, 6])\n    assert type(value) is int and value==1\n\ndef test_offset_5():\n    value = offset(*[0, 5])\n    assert type(value) is int and value==2\n\ndef test_offset_6():\n    value = offset(*[5, 5])\n    assert type(value) is int and value==7\n\ndef test_offset_7():\n    value = offset(*[9, 5])\n    assert type(value) is int and value==7\n\ndef test_offset_8():\n    value = offset(*[10, 5])\n    assert type(value) is int and value==12\n",
+    "tests/test_overlap.py": "from overlap import overlap\n\ndef test_overlap_0():\n    value = overlap(*[0, 10, 3, 6])\n    assert type(value) is int and value==9\n\ndef test_overlap_1():\n    value = overlap(*[2, 8, 3, 5])\n    assert type(value) is int and value==6\n\ndef test_overlap_2():\n    value = overlap(*[2, 7, 12, 12])\n    assert type(value) is int and value==0\n\ndef test_overlap_3():\n    value = overlap(*[1, 1, 0, 4])\n    assert type(value) is int and value==0\n\ndef test_overlap_4():\n    value = overlap(*[0, 10, 5, 5])\n    assert type(value) is int and value==6\n\ndef test_overlap_5():\n    value = overlap(*[-5, 1, 1, 7])\n    assert type(value) is int and value==3\n\ndef test_overlap_6():\n    value = overlap(*[0, 20, 21, 22])\n    assert type(value) is int and value==2\n",
+    "tests/test_pages.py": "from pages import pages\n\ndef test_pages_0():\n    value = pages(*[0])\n    assert type(value) is int and value==0\n\ndef test_pages_1():\n    value = pages(*[1])\n    assert type(value) is int and value==1\n\ndef test_pages_2():\n    value = pages(*[16])\n    assert type(value) is int and value==1\n\ndef test_pages_3():\n    value = pages(*[17])\n    assert type(value) is int and value==1\n\ndef test_pages_4():\n    value = pages(*[18])\n    assert type(value) is int and value==2\n\ndef test_pages_5():\n    value = pages(*[34])\n    assert type(value) is int and value==2\n\ndef test_pages_6():\n    value = pages(*[71])\n    assert type(value) is int and value==5\n",
+    "tests/test_quorum.py": "from quorum import quorum\n\ndef test_quorum_0():\n    value = quorum(*[5, 2, 2])\n    assert type(value) is bool and value==True\n\ndef test_quorum_1():\n    value = quorum(*[4, 2, 0])\n    assert type(value) is bool and value==False\n\ndef test_quorum_2():\n    value = quorum(*[3, 2, 1])\n    assert type(value) is bool and value==False\n\ndef test_quorum_3():\n    value = quorum(*[3, 2, 0])\n    assert type(value) is bool and value==True\n\ndef test_quorum_4():\n    value = quorum(*[9, 3, 4])\n    assert type(value) is bool and value==True\n\ndef test_quorum_5():\n    value = quorum(*[0, 0, 0])\n    assert type(value) is bool and value==False\n\ndef test_quorum_6():\n    value = quorum(*[8, 2, 3])\n    assert type(value) is bool and value==False\n",
+    "tests/test_shard.py": "from shard import shard\n\ndef test_shard_0():\n    value = shard(*[100, 20, 0])\n    assert type(value) is int and value==106\n\ndef test_shard_1():\n    value = shard(*[100, 20, 3])\n    assert type(value) is int and value==120\n\ndef test_shard_2():\n    value = shard(*[100, 20, 6])\n    assert type(value) is int and value==120\n\ndef test_shard_3():\n    value = shard(*[3, 0, 1])\n    assert type(value) is int and value==3\n\ndef test_shard_4():\n    value = shard(*[3, 9, -2])\n    assert type(value) is int and value==3\n\ndef test_shard_5():\n    value = shard(*[2, 12, 1])\n    assert type(value) is int and value==14\n\ndef test_shard_6():\n    value = shard(*[0, 18, 1])\n    assert type(value) is int and value==12\n",
+    "tests/test_tokens.py": "from tokens import tokens\n\ndef test_tokens_0():\n    value = tokens(*[22, 13, 3])\n    assert type(value) is int and value==20\n\ndef test_tokens_1():\n    value = tokens(*[2, 12, 4])\n    assert type(value) is int and value==0\n\ndef test_tokens_2():\n    value = tokens(*[12, -2, 3])\n    assert type(value) is int and value==9\n\ndef test_tokens_3():\n    value = tokens(*[0, 26, 1])\n    assert type(value) is int and value==7\n\ndef test_tokens_4():\n    value = tokens(*[4, 1000, 30])\n    assert type(value) is int and value==0\n\ndef test_tokens_5():\n    value = tokens(*[23, 0, 23])\n    assert type(value) is int and value==0\n\ndef test_tokens_6():\n    value = tokens(*[1, 24, 2])\n    assert type(value) is int and value==3\n",
+    "tests/test_wrap.py": "from wrap import wrap\n\ndef test_wrap_0():\n    value = wrap(*[23, 5, 0])\n    assert type(value) is bool and value==True\n\ndef test_wrap_1():\n    value = wrap(*[23, 5, 5])\n    assert type(value) is bool and value==False\n\ndef test_wrap_2():\n    value = wrap(*[23, 5, 23])\n    assert type(value) is bool and value==True\n\ndef test_wrap_3():\n    value = wrap(*[4, 4, 7])\n    assert type(value) is bool and value==True\n\ndef test_wrap_4():\n    value = wrap(*[4, 4, 4])\n    assert type(value) is bool and value==True\n\ndef test_wrap_5():\n    value = wrap(*[3, 9, 9])\n    assert type(value) is bool and value==False\n\ndef test_wrap_6():\n    value = wrap(*[3, 9, 2])\n    assert type(value) is bool and value==False\n\ndef test_wrap_7():\n    value = wrap(*[3, 9, 6])\n    assert type(value) is bool and value==True\n\ndef test_wrap_8():\n    value = wrap(*[20, 6, 15])\n    assert type(value) is bool and value==False\n",
+    "tokens.py": "from tokens_policy import *\n\n\ndef tokens(balance, elapsed, spent):\n    steps = max(0, elapsed) // PERIOD\n    return min(CAP, balance + RATE*steps - spent)  # fix here\n",
+    "tokens_policy.py": "PERIOD = 13\nRATE = 4\nCAP = 23\n",
+    "wrap.py": "from wrap_policy import *\n\n\ndef wrap(start, end, hour):\n    return start <= hour < end  # fix here\n",
+    "wrap_policy.py": "DAY = 24\n"
+  },
+  "assets": {
+    "index.html": "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Tiny / run report</title>\n<link rel=\"stylesheet\" href=\"style.css\"></head>\n<body><main class=\"report\">\n<div class=\"eyebrow\">Tiny / Run report</div>\n<h1>Compare changes</h1>\n<p>Check the patch before applying it to your project.</p>\n<section class=\"results\">\n<div><b>3</b> Files changed</div>\n<div><b>12</b> Tests passed</div>\n<div><b>0</b> Failures</div>\n</section>\n<footer><button class=\"secondary\">View diff</button><button class=\"primary\">Save patch</button></footer>\n</main></body></html>\n",
+    "report.sh": "#!/bin/sh\nset -eu\nfor file in $@; do\n    echo $file\ndone\n",
+    "style.css": "body { margin: 12px; font: 16px sans-serif; }\n.report { width: 640px; }\n.results { display: flex; gap: 20px; }\nfooter { margin-top: 12px; }\n"
+  },
+  "M01": {
+    "adapter.py": "def timeout(request):\n    return int((request.get(\"ms\") or 2500) / 1000)\n",
+    "pyproject.toml": "[tool.pytest.ini_options]\npythonpath=[\".\"]\ntestpaths=[\"tests\"]\n",
+    "scheduler.py": "def ready_at(now, job):\n    return now + (job.get(\"ms\", 2500) // 1000)\n",
+    "tests/test_adapter.py": "def test_0():\n    from adapter import timeout; assert timeout({\"ms\":1})==1\n\ndef test_1():\n    from adapter import timeout; assert timeout({\"ms\":0})==0\n\n",
+    "tests/test_scheduler.py": "def test_0():\n    from scheduler import ready_at; assert ready_at(20,{})==23\n\n"
+  },
+  "M02": {
+    "pyproject.toml": "[tool.pytest.ini_options]\npythonpath=[\".\"]\ntestpaths=[\"tests\"]\n",
+    "search_key.py": "def make(value):\n    return \"q:\" + value.lower()\n",
+    "store_key.py": "def make(value):\n    return \"db:\" + value.strip()\n",
+    "tests/test_search_key.py": "def test_0():\n    import search_key; assert search_key.make(\" A b \")==\"q:a-b\"\n\n",
+    "tests/test_store_key.py": "def test_0():\n    import store_key; assert store_key.make(\"FOO\")==\"db:foo\"\n\n"
+  },
+  "M03": {
+    "basket.py": "from legacy_tax import charge\n\ndef grand(cents):\n    return cents + charge(cents)\n",
+    "invoice.py": "import legacy_tax\n\ndef fee(cents):\n    return legacy_tax.charge(cents)\n",
+    "legacy_tax.py": "RATE = 7\n\ndef charge(cents):\n    return cents * RATE // 100\n",
+    "pyproject.toml": "[tool.pytest.ini_options]\npythonpath=[\".\"]\ntestpaths=[\"tests\"]\n",
+    "tests/test_basket.py": "def test_0():\n    from basket import grand; assert grand(3)==4\n\n",
+    "tests/test_invoice.py": "def test_0():\n    from invoice import fee; assert fee(5)==1\n\n"
+  },
+  "M04": {
+    "loader.py": "def enabled(config, default=True):\n    return config.get(\"enabled\") or default\n",
+    "pyproject.toml": "[tool.pytest.ini_options]\npythonpath=[\".\"]\ntestpaths=[\"tests\"]\n",
+    "serializer.py": "def encode(name, enabled=None):\n    result = {\"name\": name}\n    if enabled:\n        result[\"enabled\"] = enabled\n    return result\n",
+    "tests/test_loader.py": "def test_0():\n    from loader import enabled; assert enabled({\"enabled\":False}) is False\n\n",
+    "tests/test_serializer.py": "def test_0():\n    from serializer import encode; assert encode(\"x\",False)=={\"name\":\"x\",\"enabled\":False}\n\n"
+  },
+  "M05": {
+    "codec.py": "CODES = {\"new\": 0, \"running\": 1, \"done\": 2}\n\ndef dump(label):\n    return CODES.get(label, -1)\n\ndef load(n):\n    return {0: \"new\", 1: \"running\", 2: \"done\"}.get(n,\"unknown\")\n",
+    "job.py": "def can_move(old, new):\n    return new in {\"new\": [\"running\"], \"running\": [\"done\"]}.get(old, [])\n\ndef terminal(label):\n    return label not in (\"new\", \"running\")\n",
+    "pyproject.toml": "[tool.pytest.ini_options]\npythonpath=[\".\"]\ntestpaths=[\"tests\"]\n",
+    "tests/test_codec.py": "def test_0():\n    from codec import dump,load; assert dump(\"paused\")==3 and load(3)==\"paused\"\n\n",
+    "tests/test_job.py": "def test_0():\n    from job import can_move; assert can_move(\"running\",\"paused\")\n\ndef test_1():\n    from job import terminal; assert not terminal(\"paused\")\n\n"
+  },
+  "M06": {
+    "pages.py": "def fetch(items, offset, limit):\n    return items[offset:offset+limit]\n",
+    "public_api.py": "from pages import fetch\n\ndef view(items, start, size):\n    return {\"rows\": fetch(items, start, size)}\n",
+    "pyproject.toml": "[tool.pytest.ini_options]\npythonpath=[\".\"]\ntestpaths=[\"tests\"]\n",
+    "stats_api.py": "from pages import fetch\n\ndef count_first(items, size):\n    return len(fetch(items, 0, size))\n",
+    "tests/test_pages.py": "def test_0():\n    from pages import fetch; assert fetch([1,2,3],0,2)==([1,2],2)\n\ndef test_1():\n    from pages import fetch; assert fetch([],0,5)==([],None)\n\n",
+    "tests/test_public_api.py": "def test_0():\n    from public_api import view; assert view([1],0,4)=={\"rows\":[1]}\n\n",
+    "tests/test_stats_api.py": "def test_0():\n    from stats_api import count_first; assert count_first([1],10)==1\n\n"
+  },
+  "reader": {
+    "dispatch.py": "from policy import delay, READY\n\n\ndef due(item, now):\n    return item[\"state\"] == READY and item[\"at\"] + delay(item) <= now\n",
+    "policy.py": "READY = \"queued\"\nDEFAULT = 17\nCAP = 60\n\n\ndef delay(item):\n    return min(item.get(\"hint\", DEFAULT), CAP)\n",
+    "examples.txt": "A record has state, at and an optional hint. All timestamps are integer seconds.\n",
+    "legacy/policy.py": "# This module belongs to a legacy import path.\nDEFAULT = 1000\nCAP = 9999\n"
+  }
+}

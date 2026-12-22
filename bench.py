@@ -29,7 +29,27 @@ def configure(commands):
     cli.add_argument(
         "--model", action="append", default=[], help="compare pinned models"
     )
-    cli.add_argument("--steps", type=int, choices=range(1, 13), default=4)
+    cli.add_argument("--steps", type=int, choices=range(1, 13))
+    cli.add_argument(
+        "--suite",
+        choices=("smoke", "v1", "bugs"),
+        help="run a frozen benchmark instead of the current checkout",
+    )
+    cli.add_argument("--repeat", type=int, choices=range(1, 11), default=1)
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--compare", type=Path, metavar="BASELINE.json")
+    mode.add_argument(
+        "--export",
+        type=Path,
+        metavar="NEW_DIR",
+        help="prepare inputs for other harnesses without a model call",
+    )
+    mode.add_argument(
+        "--replay",
+        type=Path,
+        metavar="DIR",
+        help="score trusted .diff or .answer files without a model call",
+    )
     cli.add_argument(
         "--json", action="store_true", help="include replies and per-case numbers"
     )
@@ -124,6 +144,9 @@ def summary(model, records):
 
 
 def run(root, servers, args):
+    if args.repeat != 1 or args.export or args.replay or args.compare:
+        raise TinyError("Use --suite for repeat, compare, export or replay")
+    args.steps = args.steps or 4
     cases = suite(root)
     if args.case:
         unknown = set(args.case) - {row[0] for row in cases}

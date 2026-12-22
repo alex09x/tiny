@@ -322,6 +322,15 @@ turn loop. `--live` shows progress and arguments and is automatic on a terminal.
 
 ## Benchmarks
 
+For the frozen [Tiny Bench v1](benchmarks/README.md) suite, run
+`tiny bench --suite smoke` for seven tasks or `tiny bench --suite v1 --json > baseline.json`
+for all 25 local cases. Run `tiny bench --suite v1 --compare baseline.json`
+after a change. Three pinned prod-code regressions are available separately
+with `tiny --repo /path/to/prod-code bench --suite bugs`. The runner can export
+the same inputs for another harness and replay its patches without a model call.
+
+### Checkout-specific questions
+
 Run from Tiny (5 questions). The English questions check focused
 code and history lookups. Each case requires both a value and its source path.
 They do not measure general coding quality. Keep the target revision fixed

@@ -2,4 +2,5 @@ Use run for read-only lookups. Batch independent requests, one per line. No shel
 read FILE [START:END] for numbered text (1–160 lines); paths WORD ... for tracked filenames.
 find CONCEPT or files CONCEPT for ranked code or paths. text PHRASE for literal text.
 symbols NAME; def NAME [FILE]; outline PATH. Use trace NAME for callers, slice NAME for dependencies, flow NAME VARIABLE LINE for data flow. help code for more.
-history PATH; blame PATH LINE; show HASH; help context; help journal; help kyb. @N limits output characters.
+history PATH lists commits. diff HASH PATH compares that revision to HEAD. show HASH shows stats only. blame PATH LINE.
+help context; help journal; help kyb. @N limits output characters.
