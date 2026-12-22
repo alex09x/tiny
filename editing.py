@@ -68,7 +68,7 @@ def attempt(code, text, emit, test_name=None):
     )
     written = apply(code, draft)
     if draft.get("recheck"):
-        emit("  Imports confirmed after apply · " + ", ".join(draft["recheck"]))
+        emit("  Diagnostics clear after apply · " + ", ".join(draft["recheck"]))
     emit("  Applied in worktree · " + ", ".join(written["touched"]))
     result = verify(code, written["changes"], test_name)
     emit(f"  Tests · {result.status} · {result.detail}")

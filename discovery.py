@@ -11,6 +11,17 @@ from dataclasses import dataclass
 from bridge import TinyError, clean, preview
 
 
+def manual_slice(data):
+    args = dict(data, depth=1, max_bytes=3200)
+    if "variable" in args or "line" in args:
+        if "line" not in args or not args.get("variable", "").isidentifier():
+            raise TinyError("Provide both a variable and target line")
+        args.update(
+            dataflow=True, target_var=args.pop("variable"), target_line=args.pop("line")
+        )
+    return args
+
+
 @dataclass(frozen=True)
 class Match:
     path: str
@@ -62,16 +73,6 @@ def search(client, term, files=False, path=None):
 
 def symbols(client, args):
     query = args["query"]
-    if query.isupper() and query.isidentifier() and not args.get("path"):
-        from exact import UPPER, excerpts
-        from history import Git
-        from prefetch import source
-
-        if UPPER.fullmatch(query):
-            usable = {p for p in Git(client.root).tracked() if source(p)}
-            found, _ = excerpts(client, [query], usable, set(), 2400)
-            if found:
-                return found
     key = query.replace("::", ".").casefold()
     results = search(client, query, path=args.get("path"))
     matches = [m for m in results if m.describes(key)]

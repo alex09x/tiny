@@ -25,7 +25,11 @@ def call(code, action, args, *, seconds=24):
     }
     if action in {"apply", "rollback", "verify_changed"}:
         request["apply"] = True
-    reply = code.request("tools/call", {"name": "code_workflow", "arguments": request})
+    reply = code.request(
+        "tools/call",
+        {"name": "code_workflow", "arguments": request},
+        timeout=max(45, seconds + 5),
+    )
     result = reply.get("structuredContent") or {}
     steps = result.get("steps") or []
     if result.get("truncated") or len(steps) != 1:
@@ -88,23 +92,16 @@ def prepared(code, plan):
             for i in r.get("items", [])
             if i.get("severity") == "error"
         ]
-        # prod-code #2381: basedpyright cannot see a new sibling in the overlay.
-        created = {
-            x.get("to", x["path"])
-            for x in draft["changes"]
-            if x["effect"] in {"create", "move"}
-        }
-        files = {x["path"] for x in draft["changes"]}
+        # New files may be invisible to an analyzer's overlay (#2381).
+        # Require a clean on-disk check of every affected error location.
+        changes = draft["changes"]
+        added = any(c["effect"] in {"create", "move"} for c in changes)
+        paths = {c.get("to", c["path"]) for c in changes}
         if (
-            errors
+            added
+            and errors
             and len(errors) == validation.get("analyzer_errors")
-            and any(p.endswith(".py") for p in created)
-            and all(
-                path in files
-                and path.endswith(".py")
-                and i.get("code") == "reportMissingImports"
-                for path, i in errors
-            )
+            and all(path in paths for path, _ in errors)
         ):
             draft["recheck"] = sorted({p for p, _ in errors})
         else:
@@ -173,9 +170,7 @@ def apply(code, draft):
             if item.get("type") == "text"
         )
         if reply.get("isError") or not re.search(r"^.+: 0 error\(s\)", text):
-            raise Rejected(
-                f"Could not confirm the import after creating {name}: {text[:320]}"
-            )
+            raise Rejected(f"Diagnostics after apply in {name}: {text[:320]}")
     return written
 
 

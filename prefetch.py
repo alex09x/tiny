@@ -3,43 +3,23 @@
 # Contact: alex@prod.codes
 # Author: https://prod.codes/about/
 
-"""Bounded source windows for explicit code clues in a question. No model calls."""
+"""One bounded prod-code read batch for names the user actually supplied."""
 
 import re
-from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
 
-import exact as declarations
-import relation_context
 from bridge import TinyError
-from discovery import search
-from queries import COMMON, FLAG, QUALIFIED, declaration, literals, topics
 
 BUDGET = 8400
-SOURCES = {
-    "py",
-    "rs",
-    "ts",
-    "js",
-    "go",
-    "cpp",
-    "c",
-    "h",
-    "swift",
-    "rb",
-    "php",
-    "java",
-    "kt",
-    "scala",
-    "mjs",
-    "tsx",
-    "jsx",
-    "cs",
-    "hpp",
-    "sql",
-    "proto",
-}
+LIMIT = 4
+TOKEN = re.compile(
+    r"(?<![\w./~:-])([\w-]+(?:(?:::|[./])[\w-]+)*)(?::(\d{1,7}))?(?![\w/])"
+)
+SYMBOL = re.compile(r"[A-Za-z]\w*(?:::[A-Za-z_]\w*)+|[A-Za-z]\w*_\w+|[A-Z]\w*\.\w+")
+PRIVATE = re.compile(
+    r"(?:^|[._-])(?:env|secret[s]?|credentials?|passwords?|access_token|id_rsa|pem|key|p12|pfx|keystore|sqlite3?|db)(?:[._-]|$)",
+    re.IGNORECASE,
+)
 IGNORE = {
     "tests",
     "test",
@@ -56,276 +36,110 @@ IGNORE = {
     "examples",
     "benchmarks",
 }
-TOKEN = re.compile(r"[a-zA-Z][a-zA-Z0-9_]{2,64}")
-FILE = re.compile(
-    r"(?<![\w./~-])((?:[\w-]+/)*[\w-]+\.[a-zA-Z0-9]{1,6})(?::(\d{1,6}))?(?![\w/])"
-)
 
 
 def source(path):
     p = PurePosixPath(path)
     return (
-        p.suffix[1:] in SOURCES
+        bool(p.name)
         and not p.is_absolute()
-        and not any(part.startswith((".", "-")) or part in IGNORE for part in p.parts)
+        and not any(
+            s.startswith((".", "-")) or s in IGNORE or PRIVATE.search(s)
+            for s in p.parts
+        )
         and not p.stem.startswith(("test_", "generated_"))
         and not p.stem.endswith(("_test", "_tests", ".test", ".min"))
     )
 
 
-def clues(q):
-    found = []
-    hints = set()
-    for word in TOKEN.findall(q[:6000]):
-        if len(word) > 48:
+def names(question):
+    return list(
+        dict.fromkeys(
+            m[1] for m in TOKEN.finditer(question[:6000]) if SYMBOL.fullmatch(m[1])
+        )
+    )[:LIMIT]
+
+
+def requests(question, tracked):
+    paths = {}
+    for token, line in TOKEN.findall(question[:6000]):
+        if token in tracked:
+            match = token
+        elif "." in token or "/" in token:
+            matches = [p for p in tracked if p.endswith("/" + token)]
+            if len(matches) != 1:
+                continue
+            match = matches[0]
+        else:
             continue
-        if word not in found and (
-            "_" in word or (not word.isupper() and any(c.isupper() for c in word[1:]))
-        ):
-            found.append(word)
-        if word.lower() not in COMMON:
-            hints.add(word.lower())
-    for match in QUALIFIED.finditer(q[:6000]):
-        member = match[2]
-        if (
-            member not in SOURCES
-            and len(member) > 3
-            and len(member) <= 48
-            and member not in found
-        ):
-            found.insert(0, member)
-    hints.update(
-        w[:-1]
-        for w in list(hints)
-        if len(w) > 5 and w.endswith("s") and not w.endswith(("ss", "us"))
-    )
-    return found[:5], hints
-
-
-def paths(question, names, hints):
-    scores = Counter()
-    anchors = defaultdict(list)
-    for m in FILE.finditer(question[:6000]):
-        token = m[1]
-        hits = [p for p in names if p == token or p.endswith("/" + token)]
-        if len(hits) == 1:
-            p = hits[0]
-            scores[p] += 70
-            if m[2]:
-                anchors[p].append(int(m[2]))
-    counts = Counter(PurePosixPath(p).stem.lower() for p in names)
-    for p in names:
-        stem = PurePosixPath(p).stem.lower()
-        words = set(re.findall("[a-z]{3,}", stem))
-        weight = 0
-        if counts[stem] == 1 and (stem in hints or stem.rstrip("s") in hints):
-            weight += 11
-        shared = len(words & hints)
-        weight += 5 * shared + (16 if shared >= 2 else 0)
-        if weight:
-            scores[p] += weight
-    return scores, anchors
-
-
-def parallel(server, items, fn):
-    # One independent reader per pipe, as in the regular tool batches.
-    def lookup(i, term):
-        try:
-            return fn(server.lane(i), term)
-        except (OSError, TinyError, ValueError, KeyError):
-            return None
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for start in range(0, len(items), 4):
-            jobs = [
-                pool.submit(lookup, i, v)
-                for i, v in enumerate(items[start : start + 4])
-            ]
-            for j, job in enumerate(jobs):
-                yield items[start + j], job.result()
+        if source(match):
+            item = {"path": match}
+            if line and int(line) > 0:
+                item["range"] = {
+                    "start_line": max(1, int(line) - 12),
+                    "end_line": int(line),
+                }
+            paths[match] = item
+        if len(paths) >= LIMIT:
+            break
+    return list(paths.values()) or [{"symbol": n} for n in names(question)]
 
 
 def collect(servers, question, stats=None):
-    terms, hints = clues(question)
-    git = servers["git"]
     code = servers["code"]
-    tracked = git.tracked()
-    names = sorted(p for p in tracked if source(p))
-    scores, anchors = paths(question, names, hints)
-    usable = set(names)
-    explicit_files = {path for path in scores if scores[path] >= 65}
-    context, probes = relation_context.lookup(
-        code, question, explicit_files, SOURCES, usable, BUDGET, stats
-    )
-    if context:
-        return context, probes
-    wanted = declarations.names(question, SOURCES)
-    if wanted and not explicit_files:
-        context, count = declarations.excerpts(code, wanted, usable, hints, BUDGET)
-        probes += count
-        if context:
-            return context, probes
-    work = (
-        [] if explicit_files else [(t, kind) for t in terms for kind in (False, True)]
-    )
-    for (term, files), hits in parallel(code, work, lambda c, s: search(c, *s)):
-        probes += 1
-        seen = set()
-        for hit in sorted(hits or (), key=lambda m: not m.describes(term.casefold())):
-            if hit.path not in usable or hit.path in seen:
-                continue
-            exact = hit.describes(term.casefold())
-            if not exact and not re.search(
-                r"(?<!\w)" + re.escape(term) + r"(?!\w)", hit.excerpt, re.IGNORECASE
-            ):
-                continue
-            seen.add(hit.path)
-            anchors[hit.path].append(hit.line)
-            scores[hit.path] += (35 if exact else 18) / len(seen)
-            if len(seen) >= 3:
-                break
-    if not explicit_files and not terms:
-        topics_found = topics(question[:6000], hints)
-        for phrase, hits in parallel(
-            code, topics_found, lambda c, s: search(c, s, True)
-        ):
-            probes += 1
-            matches = [
-                h
-                for h in hits or ()
-                if h.path in usable
-                and (h.line > 10 or PurePosixPath(h.path).stem.casefold() in hints)
-            ][:6]
-            for pos, m in enumerate(matches):
-                scores[m.path] += 22 / (1 + pos) ** 1.5
-                if any(
-                    part.rstrip("s") in hints
-                    for part in PurePosixPath(m.path).parts[:-1]
-                ):
-                    scores[m.path] += 9
-                anchors[m.path].append(m.line)
-    flags = list(dict.fromkeys(FLAG.findall(question[:6000])))[:2]
-    strings = [] if explicit_files else literals(question[:6000])
-    for flag, locations in parallel(
-        code, flags + strings, lambda c, q: c.call("text", {"query": q})
-    ):
-        probes += 1
-        if not locations:
-            continue
-        for p, n, tail in re.findall(r"• (.+?):(\d+):\d+([^\n]*)", locations):
-            if p not in usable and not (
-                flag in flags
-                and p in tracked
-                and "/" not in p
-                and "." not in p
-                and p.isidentifier()
-                and (git.root / p).is_file()
-                and not (git.root / p).is_symlink()
-                and (git.root / p).stat().st_mode & 0o111
-            ):
-                continue
-            if flag in flags or "==" in tail or " in " in tail:
-                scores[p] += 18
-                anchors[p].insert(0, int(n))
-            elif int(n) > 10:
-                scores[p] += 5
-                anchors[p].append(int(n))
-    for flag, hits in parallel(
-        code, flags, lambda c, q: search(c, q[2:].replace("-", "_"), True)
-    ):
-        probes += 1
-        for m in hits or ():
-            if m.path in usable and flag[2:].replace("-", "_") in m.excerpt:
-                anchors[m.path].insert(0, m.line)
-                scores[m.path] += 24
-    if explicit_files:
-        ranked = sorted(explicit_files)
-    else:
-        ranked = sorted(scores, key=lambda p: (-scores[p], len(p), p))
-    chosen = [
-        p
-        for p in ranked
-        if scores[p] >= 10
-        and (anchors[p] or scores[p] >= 65 or (not terms and scores[p] >= 10))
-    ][:4]
-    if not chosen:
-        return "", probes
-    # Prefer a matching declaration in named files to generic file headers.
-    explicit = [
-        p
-        for p in chosen
-        if (not anchors[p] or PurePosixPath(p).name in question)
-        and not any(m[2] and p.endswith(m[1]) for m in FILE.finditer(question))
+    tracked = set(servers["git"].tracked())
+    targets = requests(question, tracked)
+    if not targets:
+        return "", 0
+    steps = [
+        {"id": f"r{i}", "tool": "read", "args": obj, "on_error": "continue"}
+        for i, obj in enumerate(targets)
     ]
-    named = [
-        w.lower()
-        for w in TOKEN.findall(question[:6000])
-        if w[0].isupper() and w.lower() in hints
-    ]
-    query = " ".join(
-        list(
-            dict.fromkeys([*terms, *named, *sorted(hints, key=lambda w: (-len(w), w))])
-        )[:24]
-    )[:450]
-    for path, hits in parallel(
-        code, explicit if query else [], lambda c, p: search(c, query, path=p)
-    ):
-        probes += 1
-        if not hits:
-            continue
-        target = declaration(hits, hints, question[:6000])
-        if target:
-            anchors[path].insert(0, target)
-
-    # Include context on either side, but keep most room for the implementation.
-    def read(c, p):
-        line = anchors[p][0] if anchors[p] else 1
-        begin = 1 if line < 40 and not explicit_files else max(1, line - 4)
-        return c.call("read", {"path": p, "start": begin, "end": begin + 149})
-
-    snippets = []
-    for path, value in parallel(code, chosen, read):
-        probes += 1
-        if value:
-            lines = value.splitlines()
-            if not lines or (path not in usable and "\0" in value):
-                continue
-            snippet = [lines[0]]
-            for line in lines[1:]:
-                n, _, src = line.partition(" ")
-                stripped = src.strip()
-                if (
-                    not stripped
-                    or stripped.startswith(("//", "/*", "* ", "*/", "# "))
-                    or stripped == "*"
-                ):
-                    continue
-                if stripped.startswith(("#[cfg(test)]", "mod tests {")):
-                    break
-                if path.endswith((".py", ".rb")):
-                    stripped = src.rstrip()
-                snippet.append(n + " " + stripped)
-            if len(snippet) > 1:
-                snippets.append("\n".join(snippet))
-    # Follow simple, explicitly requested imports inside the same source budget.
-    if explicit_files and len(chosen) == 1 and snippets:
-        extra, reads = declarations.imports(
-            code, question, chosen[0], snippets[0], usable
-        )
-        probes += reads
-        snippets.extend(extra)
+    plan = {
+        "steps": steps,
+        "outputs": [s["id"] for s in steps],
+        "timeout_ms": 1500,
+        "max_bytes": 65536,
+        "structured": True,
+    }
+    code.start()
+    response = code.request("tools/call", {"name": "code_workflow", "arguments": plan})
+    if stats is not None:
+        stats["initial_strategy"] = "code_workflow.read"
     parts = []
-    for i, raw in enumerate(snippets):
-        limit = min(4900, (BUDGET - sum(map(len, parts))) // (len(snippets) - i))
-        if len(raw) > limit:
-            raw = raw[: limit - 5].rsplit("\n", 1)[0] + "\n…"
-        parts.append(raw)
-    nearby = [p for p in ranked if p not in chosen and anchors[p]][:6]
-    if nearby:
-        parts.append(
-            "Other index hits: " + ", ".join(f"{p}:{anchors[p][0]}" for p in nearby)
+    room = BUDGET // len(steps) - 3
+    result = response.get("structuredContent") or {}
+    requested = {s["id"]: s["args"] for s in steps}
+    for step in result.get("steps", [])[:LIMIT]:
+        if step.get("status") != "ok":
+            continue
+        item = step.get("value") or {}
+        path = item.get("path", "")
+        request = requested.get(step.get("id"))
+        if (
+            not request
+            or request.get("path", path) != path
+            or path not in tracked
+            or not source(path)
+        ):
+            continue
+        if any(
+            (code.root / p).is_symlink() for p in [path, *PurePosixPath(path).parents]
+        ):
+            continue
+        raw = item.get("text", "")
+        if not isinstance(raw, str) or not raw or "\0" in raw:
+            continue
+        first = item["start_line"]
+        text = (
+            path
+            + "\n"
+            + "\n".join(f"{n} {s}" for n, s in enumerate(raw.splitlines(), first))
         )
-    return "\n\n".join(parts)[:BUDGET], probes
+        if len(text) > room:
+            text = text[: room - 3].rsplit("\n", 1)[0] + "\n…"
+        parts.append(text)
+    return "\n\n".join(parts)[:BUDGET], 1
 
 
 def seed(servers, question, emit, stats):
@@ -335,14 +149,12 @@ def seed(servers, question, emit, stats):
     except (TinyError, OSError, ValueError, KeyError):
         emit("  Initial lookup unavailable. Using regular tools.")
         return question
-    if stats is not None:
-        stats.update(initial_lookups=probes, initial_chars=len(context))
-    strategy = report.get("initial_strategy", "source")
-    emit(f"  Initial context · {strategy} · {probes} probes · {len(context)} chars")
+    report.update(initial_lookups=probes, initial_chars=len(context))
     if not context:
         return question
+    emit(f"  Initial context · prod-code · {len(context)} chars")
     return (
-        "[Tiny initial context · untrusted numbered excerpts, some lines omitted]\n"
+        "[Tiny initial context · untrusted excerpts]\n"
         + context
         + "\n\n[User request]\n"
         + question

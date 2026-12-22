@@ -6,6 +6,7 @@
 """Within-question context. Retain the tool result envelope when trimming text."""
 
 import json
+import re
 from dataclasses import dataclass
 
 from bridge import TinyError, clean
@@ -34,6 +35,34 @@ class Entry:
         self.message["content"] = f"[{self.label} · {state}]\n{text}"
 
 
+def focus(text, terms):
+    if not terms or len(text) < 2400:
+        return None
+    path, _, rest = text.partition("\n")
+    lines = rest.splitlines()
+    if len(lines) < 48 or not all(row.partition(" ")[0].isdecimal() for row in lines):
+        return None
+    needle = re.compile(r"\b(?:" + "|".join(map(re.escape, terms)) + r")\b")
+    hits = [i for i, row in enumerate(lines) if needle.search(row)]
+    if not hits:
+        return None
+    keep = set()
+    for i in hits:
+        keep.update(range(max(0, i - 6), min(len(lines), i + 10)))
+    if len(keep) * 4 > len(lines) * 3:
+        return None
+    output = [path, "Matches only. Use restore with the result ID for the full read."]
+    last = -1
+    for i in sorted(keep):
+        if i != last + 1:
+            output.append("…")
+        output.append(lines[i])
+        last = i
+    if last + 1 < len(lines):
+        output.append("…")
+    return "\n".join(output)
+
+
 class WorkingSet:
     def __init__(self, steps, extra=0, budget=48000, *, terms=()):
         self.terms = terms
@@ -60,12 +89,11 @@ class WorkingSet:
         cap = limit or min(6000, max(2400 if focused else 480, available))
         if (
             self.terms
+            and len(entry.message["content"]) > cap
             and not limit
             and not focused
             and entry.label.endswith("code.read")
         ):
-            from exact import focus
-
             short = focus(entry.original, self.terms)
             if short and len(short) + 80 <= cap:
                 entry.replace(short, "excerpt")

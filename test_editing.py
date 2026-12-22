@@ -72,7 +72,8 @@ class EditTest(unittest.TestCase):
             files = [{**self.edit, "base_sha256": digest}]
             sequence = []
 
-            def server(method, request):
+            def server(method, request, timeout):
+                self.assertGreater(timeout, request["arguments"]["timeout_ms"] / 1000)
                 self.assertEqual(method, "tools/call")
                 self.assertEqual(request["name"], "code_workflow")
                 args = request["arguments"]

@@ -121,6 +121,23 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(a.args[2]["scope"], "affected")
                 self.assertEqual(a.args[2]["files"], changes)
 
+    def test_package_scope_follows_the_plan_without_language_dispatch(self):
+        plan = {
+            "checks": [{"extent": "package", "project": "demo", "targets": ["./pkg"]}]
+        }
+        result = {
+            "status": "passed",
+            "results": [{"status": "passed", "tests": {"passed": 1}}],
+        }
+        changes = [{"path": "demo/pkg/file.any", "effect": "modify"}]
+        with patch("edit_checks.call", side_effect=[plan, result]):
+            self.assertEqual(verify(None, changes).status, "passed")
+        for target in ("./pkg/...", "./other", "named-package"):
+            plan["checks"][0]["targets"] = [target]
+            with patch("edit_checks.call", return_value=plan) as rpc:
+                self.assertEqual(verify(None, changes).status, "unverified")
+                self.assertEqual(rpc.call_count, 1)
+
     def test_truncated_preview_never_authorizes_writing(self):
         code = Mock()
         code.names = {"code_workflow"}
@@ -135,7 +152,7 @@ class WorkflowTests(unittest.TestCase):
             call(code, "preview", {})
         self.assertNotIn("apply", code.request.call_args.args[1]["arguments"])
 
-    def test_only_new_python_import_may_wait_for_disk(self):
+    def test_only_complete_change_sets_may_wait_for_disk(self):
         code = Mock()
         code.root = Path.cwd()
         issue = {"severity": "error", "code": "reportMissingImports"}
@@ -157,6 +174,9 @@ class WorkflowTests(unittest.TestCase):
                 prepared(code, {})
             draft["changes"].append({"path": "b.py", "effect": "create"})
             self.assertEqual(prepared(code, {})["recheck"], ["a.py"])
-            issue["code"] = "syntax"
+            issue["code"] = "unresolved_dependency"
+            draft["changes"][1]["path"] = "new.module"
+            self.assertEqual(prepared(code, {})["recheck"], ["a.py"])
+            v["analyzer_errors"] = 2
             with self.assertRaises(Rejected):
                 prepared(code, {})

@@ -72,10 +72,11 @@ select a command, a different workspace or a verification policy.
    a handle for a later replacement. Handles expire when the file changes.
 2. Tiny checks paths and fingerprints. prod-code applies the prepared edits
    in the temporary tree and records a checkpoint. Tiny checks the resulting
-   content. If the Python overlay missed an import from a new module, Tiny
-   checks diagnostics again after the module exists.
-3. Tiny calls `plan_checks` and `verify_changed` for affected tests. Rust unit
-   tests at package scope need a name, e.g. `tiny edit --test check_amount 'Fix the discount calculation'`.
+   content. When a proposal creates or moves files, diagnostics that depend
+   on their presence can be checked again inside the disposable worktree.
+3. Tiny calls `plan_checks` and `verify_changed` for affected tests. An explicit
+   package directory must contain a changed file. Named packages need a test
+   filter, e.g. `tiny edit --test check_amount 'Fix the discount calculation'`.
    The filter applies to every selected project. Whole-project runs stay off.
 4. If a test fails, Tiny restores the checkpoint and gives the model one
    chance to correct its proposal in a fresh worktree at the same commit.
@@ -127,19 +128,19 @@ can contain sensitive project information. Use `--no-save` for sensitive work.
 Use a checkout approved for your model provider. Tiny can include selected
 source in the first request. This also applies to benchmarks and resumed chats.
 
-Tiny looks for filenames, identifiers, CLI flags and named features in
-the question. Before the first model request it can use Git and the existing
-prod-code index to select up to four tracked files and send up to 8,400 characters
-of numbered excerpts and locations. These extra reads run in groups of up to
-four. The excerpts can omit comments, blank lines and indentation. Use a
-normal read to verify detailed behavior. The file selection is heuristic and may
-miss the right code. There is no automatic journal or shared KYB lookup.
-With just one allowed turn, Tiny sends no tools or initial excerpts.
+Tiny collects names explicitly present in a request. A single read-only
+`code_workflow` batch asks prod-code for up to four unambiguous tracked files
+or, when no file matches, identifiers such as `Job::build` and `review_delay`.
+The first message includes up to 8,400 characters of numbered excerpts.
+The same path works for a shell script, an HTML template or a source module.
+Hidden, linked and excluded paths stay out of automatic context. A missing
+result leaves normal lookups available. No journal or shared KYB data is
+loaded automatically. With one allowed turn Tiny skips lookup and tools.
 
-For an explicit symbol and a question about dependencies, Tiny first tries
-`code_slice`. For callers and comparisons, it builds a read-only workflow.
-Each symbol resolves to a path, line and column. Only successful resolutions
-feed the next steps. Up to three named symbols can be compared. For example,
+The model chooses the next reads from the supplied evidence. It can combine
+`trace`, `slice`, `flow`, search and file reads in one `run` call. Tiny does not
+classify questions by language, infer related imports or build a second
+dependency graph. Replace the example symbols below with names from your project.
 
 ```sh
 tiny ask 'Who calls Proxy.turn and what does it depend on?'
@@ -148,17 +149,7 @@ tiny ask 'Trace the data flow of delay in Job::delay_ms at line 130.'
 tiny run 'flow Job::delay_ms delay 130'
 ```
 
-The first three examples require the corresponding symbols in the checkout.
-The fourth runs without a model. The first context reports the selected tool.
-Automatic reads are restricted to eligible tracked source paths. Index results
-may be incomplete. When no usable location is found, Tiny tries regular lookup.
-
-For named constants Tiny tries structural declaration matches and includes
-up to two small examples of each constant in use. For qualified
-methods it checks the full name against the index. A missing or stale match
-falls back to ranked search. For a question about imports in one named Python
-file it can also read up to two directly imported, tracked project modules.
-It never executes the imports.
+Use `tiny run` to select a specific read without a model.
 
 In a conversation `symbols` uses ranked index matches. For exhaustive review,
 use the standard analyzer-backed command `tiny code symbols NAME` and inspect
@@ -197,7 +188,7 @@ alongside successful siblings. Each packet gets one tool response, with
 numbered, individually managed results. `@N` limits a result to 120–6,000
 characters. `restore r1` brings back the stored result within the original
 source tool's own limits. A cap works at either end of a line, e.g.
-`@800 read agent.py 35:65`. For broad reads with Opus 5.6, Tiny can return
+`@800 read agent.py 35:65`. When a read exceeds its budget, Tiny can return
 numbered passages around identifiers in the question. It marks these as
 excerpts. Use `restore r1` with the corresponding result ID for the original.
 Near the soft context limit, Tiny shortens

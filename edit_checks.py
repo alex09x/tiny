@@ -6,6 +6,7 @@
 """Plan affected tests through prod-code. Keep test output out of model prompts."""
 
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from bridge import TinyError, clean
 from edit_flow import call
@@ -74,7 +75,6 @@ def verify(code, changes, test_name=None):
         "files": changes,
         "scope": "affected",
         "checks": ["test"],
-        "timeout_secs": 30,
     }
     if test_name:
         args["filter"] = test_name
@@ -87,6 +87,7 @@ def verify(code, changes, test_name=None):
                 "No affected tests. "
                 + str(plan.get("skipped") or plan.get("uncertain") or "")[:220],
             )
+        folders = {PurePosixPath(x["path"]).parent for x in changes}
         for c in checks:
             if c.get("extent") not in {
                 "test file",
@@ -98,13 +99,19 @@ def verify(code, changes, test_name=None):
                 return Result(
                     "unverified", f"Refused broad test scope: {c.get('extent')}"
                 )
-            if (
-                c.get("language") == "rust"
-                and c.get("extent") == "package"
-                and not test_name
-            ):
-                return Result("unverified", "No narrow Rust test target")
-        result = call(code, "verify_changed", args, seconds=36)
+            # A named package can span a whole crate. Only accept an explicit
+            # directory target containing a changed file, or a user filter.
+            if c.get("extent") == "package" and not test_name:
+                targets = c.get("targets") or []
+                project = PurePosixPath(c.get("project") or ".")
+                if not targets or not all(
+                    (t == "." or t.startswith("./")) and project / t in folders
+                    for t in targets
+                ):
+                    return Result(
+                        "unverified", "Package-wide tests require --test NAME"
+                    )
+        result = call(code, "verify_changed", args, seconds=120)
         report = summary(result)
         if report.status == "passed" and (
             len(result["results"]) < len(checks)

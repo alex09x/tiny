@@ -11,7 +11,6 @@ import prefetch
 from agent import Proxy, ask
 from bridge import Server, TinyError
 from discovery import Match, parse_hits
-from queries import declaration
 from test_dialog import reply
 from timing import Timings
 
@@ -44,13 +43,10 @@ class FastTest(unittest.TestCase):
         self.assertEqual(hits[1].path, "src/api.ts")
         self.assertEqual(hits[1].excerpt, "export const setting = true")
 
-    def test_qualified_method_wins_over_type(self):
-        hits = [
-            Match("a.py", 1, "Reader", ""),
-            Match("a.py", 70, "Reader::open_stream", ""),
-        ]
+    def test_qualified_name_is_sent_intact(self):
         self.assertEqual(
-            declaration(hits, {"reader", "open_stream"}, "See Reader.open_stream"), 70
+            prefetch.requests("See Reader.open_stream", set()),
+            [{"symbol": "Reader.open_stream"}],
         )
 
     def test_mcp_lanes_keep_the_fast_setting(self):
@@ -78,16 +74,129 @@ class FastTest(unittest.TestCase):
             "fake.key",
         ]:
             self.assertFalse(prefetch.source(name))
-        self.code.call = Mock(
-            return_value="src/api.py\n42    def computation():\n43      return 1\n"
+        self.code.start = Mock()
+        self.code.request = Mock(
+            return_value={
+                "structuredContent": {
+                    "steps": [
+                        {
+                            "id": "r0",
+                            "status": "ok",
+                            "value": {
+                                "path": "src/api.py",
+                                "start_line": 42,
+                                "text": "def computation():\n    return 1",
+                            },
+                        }
+                    ]
+                }
+            }
         )
-        with patch("prefetch.search", return_value=[]):
-            body, _ = prefetch.collect(self.clients, "Inspect src/api.py:42")
+        body, _ = prefetch.collect(self.clients, "Inspect src/api.py:42")
         self.assertIn("computation", body)
-        self.assertLessEqual(len(body), prefetch.BUDGET)
-        self.assertEqual(self.code.call.call_args.args[1]["path"], "src/api.py")
-        self.assertLessEqual(self.code.call.call_args.args[1]["start"], 42)
-        self.assertGreaterEqual(self.code.call.call_args.args[1]["end"], 42)
+        args = self.code.request.call_args.args[1]["arguments"]["steps"][0]["args"]
+        self.assertEqual(args["path"], "src/api.py")
+        self.assertEqual(args["range"]["end_line"], 42)
+
+    def test_batch_limit_and_workflow_boundary(self):
+        paths = {f"f{i}.data" for i in range(7)}
+        self.git.tracked.return_value = sorted(paths)
+        self.code.start = Mock()
+        self.code.request = Mock(
+            return_value={
+                "structuredContent": {
+                    "steps": [
+                        {
+                            "id": "r0",
+                            "status": "ok",
+                            "value": {
+                                "text": "x" * 12000,
+                                "start_line": 1,
+                                "path": "f0.data",
+                            },
+                        },
+                        {
+                            "id": "r1",
+                            "status": "ok",
+                            "value": {
+                                "text": "wrong",
+                                "start_line": 1,
+                                "path": "f0.data",
+                            },
+                        },
+                        {
+                            "id": "r2",
+                            "status": "ok",
+                            "value": {
+                                "text": "leak",
+                                "start_line": 1,
+                                "path": "../evil",
+                            },
+                        },
+                        {"id": "r3", "status": "error", "error": "private log"},
+                    ]
+                }
+            }
+        )
+        text, n = prefetch.collect(self.clients, " ".join(sorted(paths)))
+        self.assertEqual(n, 1)
+        self.assertLessEqual(len(text), prefetch.BUDGET)
+        self.assertNotIn("wrong", text)
+        self.assertNotIn("leak", text)
+        self.assertNotIn("private", text)
+        self.assertIn("f0.data", text)
+        plan = self.code.request.call_args.args[1]
+        self.assertEqual(plan["name"], "code_workflow")
+        args = plan["arguments"]
+        self.assertNotIn("apply", args)
+        self.assertEqual([s["tool"] for s in args["steps"]], ["read"] * 4)
+
+    def test_filenames_are_language_independent(self):
+        tracked = {
+            "lib/x.py",
+            "ui/x.py",
+            "app.css",
+            "View.vue",
+            "build.sh",
+            "Makefile",
+            "data.unknown",
+        }
+        self.assertEqual(prefetch.requests("edit x.py", tracked), [])
+        for f in sorted(tracked):
+            self.assertEqual(prefetch.requests("Edit " + f, tracked), [{"path": f}])
+        self.assertEqual(prefetch.requests("change something please", tracked), [])
+        self.assertEqual(
+            prefetch.requests("worker_limit worker_limit", tracked),
+            [{"symbol": "worker_limit"}],
+        )
+
+    def test_no_follow_of_imports_or_untrusted_paths(self):
+        self.code.start = Mock()
+        self.code.request = Mock(
+            return_value={
+                "structuredContent": {
+                    "steps": [
+                        {
+                            "id": "r0",
+                            "status": "ok",
+                            "value": {
+                                "text": "from policy import *",
+                                "start_line": 1,
+                                "path": "src/api.py",
+                            },
+                        }
+                    ]
+                }
+            }
+        )
+        self.git.tracked.return_value = ["src/api.py", "policy.py", "api.key"]
+        text, n = prefetch.collect(self.clients, "Read imports from api.py")
+        self.assertIn("from policy", text)
+        self.assertEqual(n, 1)
+        self.assertEqual(
+            len(self.code.request.call_args.args[1]["arguments"]["steps"]), 1
+        )
+        self.assertEqual(prefetch.collect(self.clients, "Read api.key"), ("", 0))
 
     @patch("agent.credential", return_value="fixture")
     def test_default_performs_prefetch_and_sends_effort(self, _):

@@ -236,10 +236,7 @@ def ask(
     draft=None,
 ):
     clock = Timings()
-    # Sonnet needed more follow-up reads with excerpts. Keep its full windows.
-    terms = []
-    if fast and steps > 1 and proxy.model == "claude-opus-5-6":
-        terms = prefetch.clues(question)[0]
+    terms = prefetch.names(question) if fast and steps > 1 else []
     compact = compact or fast
     if isinstance(servers.get("code"), Server):
         servers["code"].quick = fast
