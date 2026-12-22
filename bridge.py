@@ -16,6 +16,7 @@ from pathlib import Path
 SERVERS = {"code": ("prod-code", "mcp"), "journal": ("kyb", "journal", "mcp")}
 # Required arguments, optional arguments. Never forward a model-supplied tool name.
 TOOLS = {
+    "kyb": {"context": ("", "topic")},
     "code": {
         "outline": ("path", ""),
         "symbols": ("query", "path"),
@@ -40,6 +41,10 @@ class TinyError(Exception):
 
 def clean(text):
     return "".join(c for c in text if c.isprintable() or c in "\n\t")
+
+
+def preview(text):
+    return clean(text[:6000]) + ("\n[truncated]" if len(text) > 6000 else "")
 
 
 def tool_input(root, group, action, args):
@@ -94,6 +99,20 @@ def tool_input(root, group, action, args):
     return f"{group}_{action}", data
 
 
+def executable(root, command):
+    paths = os.pathsep.join(
+        p
+        for p in os.get_exec_path()
+        if os.path.isabs(p) and not Path(p).resolve().is_relative_to(root)
+    )
+    exe = shutil.which(command, path=paths)
+    if not exe or Path(exe).resolve().is_relative_to(root):
+        raise TinyError(f"Missing trusted {command} on PATH")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TINY_")}
+    env["PATH"] = paths
+    return exe, env
+
+
 class Server:
     def __init__(self, root, group):
         self.root = root
@@ -106,17 +125,7 @@ class Server:
         if self.process:
             return
         command, *args = SERVERS[self.group]
-        # Do not search the target repository for executables.
-        paths = os.pathsep.join(
-            p
-            for p in os.get_exec_path()
-            if os.path.isabs(p) and not Path(p).resolve().is_relative_to(self.root)
-        )
-        exe = shutil.which(command, path=paths)
-        if not exe or Path(exe).resolve().is_relative_to(self.root):
-            raise TinyError(f"Missing trusted {command} on PATH")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("TINY_")}
-        env["PATH"] = paths
+        exe, env = executable(self.root, command)
         self.process = subprocess.Popen(
             [exe, *args],
             cwd=self.root,
@@ -178,8 +187,8 @@ class Server:
         if result.get("isError"):
             raise TinyError(f"{name} failed")
         text = "\n".join(x["text"] for x in result["content"] if x["type"] == "text")
-        suffix = "\n[truncated]" if len(text) > 6000 else ""
-        return clean(text[:6000]) + suffix
+        # Count local matches before shortening a long JSON response for display.
+        return text if self.group == "journal" else preview(text)
 
     def close(self):
         p = self.process

@@ -13,8 +13,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from agent import Proxy, ask
-from bridge import TOOLS, Server, TinyError, clean
+from agent import Proxy, ask, schema, system_prompt
+from bridge import TOOLS, Server, TinyError, clean, preview
+from knowledge import Knowledge
 
 
 def project(directory):
@@ -31,12 +32,14 @@ def project(directory):
 def parser():
     cli = argparse.ArgumentParser(
         prog="tiny",
-        description="Explore the current Git project with prod-code and KYB Journal.",
+        description="Explore the current project with prod-code, KYB Journal and KYB.",
     )
     cli.add_argument(
         "--repo", type=Path, default=Path.cwd(), help="project or subdirectory"
     )
     commands = cli.add_subparsers(dest="command", required=True)
+    guides = commands.add_parser("tools", help="print the instructions the model sees")
+    guides.add_argument("group", nargs="?", choices=[*TOOLS, "prompt"])
     commands.add_parser(
         "doctor", help="check the project and the two MCP servers offline"
     )
@@ -61,6 +64,13 @@ def parser():
 
 def main():
     args = parser().parse_args()
+    if args.command == "tools":
+        if args.group in (None, "prompt"):
+            print(system_prompt())
+        for name in TOOLS:
+            if args.group in (None, name):
+                print(f"\n[{name}]\n{schema(name)['function']['description']}")
+        return
     if args.command == "models":
         for row in Proxy(None).request("models")["data"]:
             if row["id"].startswith("pi/"):
@@ -68,10 +78,17 @@ def main():
         return
     root = project(args.repo)
     print(f"Tiny · {clean(str(root))}", file=sys.stderr)
-    servers = {group: Server(root, group) for group in TOOLS}
+    servers = {
+        group: Knowledge(root) if group == "kyb" else Server(root, group)
+        for group in TOOLS
+    }
     try:
         if args.command == "doctor":
             for group, server in servers.items():
+                if group == "kyb":
+                    server.check()
+                    print("kyb · read-only client found · server not queried")
+                    continue
                 server.start()
                 expected = {f"{group}_{name}" for name in TOOLS[group]}
                 if expected - server.names:
@@ -92,7 +109,8 @@ def main():
         else:
             fields = " ".join(TOOLS[args.command][args.action]).split()
             values = {k: vars(args)[k] for k in fields if vars(args)[k] is not None}
-            print(servers[args.command].call(args.action, values))
+            answer = servers[args.command].call(args.action, values)
+            print(preview(answer) if args.command == "journal" else answer)
     finally:
         for server in servers.values():
             server.close()

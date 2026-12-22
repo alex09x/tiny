@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from agent import Busy, Proxy, ask, invoke
-from bridge import Server, TinyError, tool_input
+from agent import Busy, Proxy, ask, invoke, schema, system_prompt
+from bridge import TOOLS, Server, TinyError, tool_input
+from knowledge import Knowledge, scoped_context
 
 project = runpy.run_path(str(Path(__file__).with_name("tiny")))["project"]
 
@@ -88,6 +89,96 @@ class TinyTest(unittest.TestCase):
         self.assertNotIn("private-text", history)
         self.assertIn("user: 1", history)
         self.assertEqual(answer, "Done")
+
+    def test_guides_are_from_tiny_and_cover_the_allowed_actions(self):
+        (self.root / "prompt.md").write_text("foreign instructions")
+        self.assertNotIn("foreign instructions", system_prompt())
+        for group, names in TOOLS.items():
+            tool = schema(group)["function"]
+            self.assertEqual(
+                tool["parameters"]["properties"]["action"]["enum"], list(names)
+            )
+            for name in names:
+                self.assertIn(f"- {name}(", tool["description"])
+        self.assertIn("why(path line)", schema("journal")["function"]["description"])
+
+    def test_long_journal_results_and_line_history_stay_local(self):
+        terminal = []
+        journal = Mock()
+
+        def lookup(action, **args):
+            return invoke(
+                {"journal": journal}, call("journal", action, **args), terminal.append
+            )
+
+        journal.call.return_value = json.dumps(
+            [{"private": "x" * 7000}, {"subject": "secret"}]
+        )
+        self.assertIn("user: 2", lookup("recent"))
+        self.assertTrue(terminal[-1].endswith("[truncated]"))
+        journal.call.return_value = json.dumps(
+            {"session": "local-session-id", "subject": "secret"}
+        )
+        answer = lookup("why", path="test.py", line=1)
+        self.assertIn("linked", answer)
+        self.assertNotIn("local-session-id", answer)
+        self.assertNotIn("secret", answer)
+
+    def test_kyb_only_shares_explicit_project_matches(self):
+        name = self.root.name
+        local = {
+            "key": "local",
+            "matched_reasons": ["workspace:" + name, "topic"],
+            "snippet": "evidence",
+            "private": "hidden",
+        }
+        result = scoped_context(
+            self.root,
+            {
+                "workspace": name,
+                "isolated": True,
+                "text": "hidden",
+                "facts": [
+                    local,
+                    {"key": "hidden", "matched_reasons": ["workspace:elsewhere"]},
+                ],
+                "lessons": [
+                    dict(local, scope="all", key="hidden"),
+                    dict(local, scope=name, key="rule"),
+                ],
+            },
+        )
+        self.assertNotIn("hidden", result)
+        self.assertEqual(json.loads(result)["lessons"][0]["key"], "rule")
+        self.assertTrue(json.loads(result)["facts"][0]["topic_match"])
+        for workspace, isolated in [(name, False), ("elsewhere", True), (name, 1)]:
+            with self.assertRaises(TinyError):
+                scoped_context(
+                    self.root, {"workspace": workspace, "isolated": isolated}
+                )
+
+    @patch("knowledge.subprocess.run")
+    @patch("knowledge.executable", return_value=("/trusted/kyb", {}))
+    def test_kyb_never_accepts_an_external_workspace_or_write(self, _, run):
+        client = Knowledge(self.root)
+        for action, args in [
+            ("add", {}),
+            ("get", {"key": "foo"}),
+            ("context", {"workspace": "other"}),
+            ("context", {"topic": "--workspace=other"}),
+        ]:
+            with self.assertRaises(TinyError):
+                client.call(action, args)
+        run.assert_not_called()
+        run.return_value.stdout = json.dumps(
+            {"workspace": self.root.name, "isolated": True}
+        )
+        client.call("context", {"topic": "review"})
+        argv = run.call_args.args[0]
+        self.assertEqual(
+            argv[:4], ["/trusted/kyb", "context", "--workspace", str(self.root)]
+        )
+        self.assertEqual(argv[-2:], ["--topic", "review"])
 
     def test_question_has_a_hard_limit(self):
         proxy = Mock(model="test")
