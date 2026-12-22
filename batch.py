@@ -58,6 +58,8 @@ def batch(work, servers, calls, turn, emit, trace, invoke, writer):
                 clients[group] = servers[group].lane(n)
                 lanes[group] = n + 1
             jobs[key] = pool.submit(read, invoke, clients, call)
+            if group in ("code", "git", "journal", "kyb"):
+                work.lookups += 1
         for call, key, args in entries:
 
             def result(k=key, a=args):

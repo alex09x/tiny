@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+import compact as grouped
 import dispatcher
 from batch import batch
 from bridge import TOOLS, TinyError, clean, preview
@@ -34,11 +35,23 @@ def supported(model):
     return model == DEFAULT_MODEL or model.startswith("pi/")
 
 
-def system_prompt():
-    return (HOME / "prompt.md").read_text(encoding="utf-8").strip()
+def system_prompt(compact=False):
+    hint = (
+        f"Batch up to {grouped.LIMIT} independent lookups into one run per turn."
+        if compact
+        else "Batch up to four independent lookups per turn."
+    )
+    return (
+        (HOME / "prompt.md")
+        .read_text(encoding="utf-8")
+        .strip()
+        .replace("{{batch}}", hint)
+    )
 
 
 def schema(group, *, notes=False):
+    if group == "run":
+        return grouped.schema(notes)
     if group == "tools":
         return dispatcher.discovery(notes)
     actions = ACTIONS if group == "context" else TOOLS[group]
@@ -208,19 +221,25 @@ def ask(
     stats=None,
     live=False,
     breakdown=False,
+    compact=False,
 ):
     messages = [
-        {"role": "system", "content": system_prompt()},
+        {"role": "system", "content": system_prompt(compact)},
         *history,
         {"role": "user", "content": question},
     ]
     work = WorkingSet(steps, extra)
     accounting = Usage(len(history))
     proxy.notes = writer is not None and writer.mode == "note"
-    proxy.catalog = [schema(k, notes=proxy.notes) for k in dispatcher.INITIAL]
+    runs = grouped.Runs() if compact else None
+    proxy.catalog = [
+        schema(k, notes=proxy.notes) for k in (("run",) if runs else dispatcher.INITIAL)
+    ]
 
     def dispatch(clients, call, log):
         if call["function"].get("name") == "tools":
+            if runs:
+                return grouped.guide(call, proxy.notes)
             guide = dispatcher.describe(call, schema, proxy.notes)
             log("  tools.describe")
             return guide
@@ -248,7 +267,7 @@ def ask(
         # storage only sees the original question and the final answer.
         last = messages[-1]
         messages[-1]["content"] = last["content"] + "\n\n" + meter
-        packet = [dict(m) for m in messages]
+        packet = runs.packet(messages) if runs else [dict(m) for m in messages]
         result = proxy.complete(packet, final=final)
         message = result["choices"][0]["message"]
         usage = result.get("usage") or {}
@@ -267,6 +286,12 @@ def ask(
                 input=stats.get("input", 0) + last_input,
                 **accounting.export(),
             )
+            stats["operations"] = sum(runs.operations.values()) if runs else calls_seen
+            stats["lookups"] = work.lookups
+            stats["reused"] = work.hits
+            if runs:
+                stats["operation_counts"] = dict(runs.operations)
+                stats["rejected"] = runs.errors
         model = clean(str(result.get("model") or proxy.model))
         if live:
 
@@ -291,6 +316,10 @@ def ask(
         if trace:
             emit(f"  {meter} tools={'off' if final else 'on'}")
         if not calls:
+            if runs:
+                emit(
+                    f"  {turn} model turns · {calls_seen} run calls · {sum(runs.operations.values())} operations · {work.lookups} lookups · {work.hits} reused · {runs.errors} rejected"
+                )
             if breakdown or trace:
                 emit(accounting.display())
             answer = message.get("content")
@@ -308,6 +337,19 @@ def ask(
         calls_seen += len(calls)
         if stats is not None:
             stats["tools"] = calls_seen
+        if runs:
+            runs.execute(
+                messages,
+                work,
+                servers,
+                calls,
+                turn,
+                emit,
+                trace or live,
+                dispatch,
+                writer,
+            )
+            continue
         resolved = [dispatcher.resolve(c) for c in calls]
         messages.extend(
             batch(work, servers, resolved, turn, emit, trace or live, dispatch, writer)

@@ -5,6 +5,7 @@
 
 """Run a local regression suite with fixed short answers. Never save its conversations."""
 
+import argparse
 import json
 import re
 import sys
@@ -20,6 +21,12 @@ QUESTION = "Use the tools to verify the answer in this checkout. Return exactly 
 def configure(commands):
     cli = commands.add_parser(
         "bench", help="score project questions with fixed answers"
+    )
+    cli.add_argument(
+        "--compact",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="use the run tool",
     )
     cli.add_argument(
         "--list", action="store_true", help="show questions without model requests"
@@ -53,7 +60,7 @@ def matches(reply, expected, source):
     return value.strip() == expected and path == source
 
 
-def trial(model, servers, case, steps):
+def trial(model, servers, case, steps, compact=False):
     key, q, expected, source = case
     stats = {"tokens": 0, "cached": 0, "tools": 0, "turns": 0, "input": 0}
     start = time.monotonic()
@@ -61,7 +68,13 @@ def trial(model, servers, case, steps):
     answer = ""
     try:
         answer = ask(
-            servers, Proxy(model), QUESTION + q, steps, lambda _: None, stats=stats
+            servers,
+            Proxy(model),
+            QUESTION + q,
+            steps,
+            lambda _: None,
+            stats=stats,
+            compact=compact,
         )
     except (TinyError, OSError, KeyError, TypeError, ValueError) as exc:
         error = (
@@ -87,7 +100,9 @@ def summary(model, records):
     for name in ("output", "cache_write", "input_excluding_cache_reads", "reasoning"):
         values = [row.get(name) for row in records]
         sums[name] = sum(values) if all(v is not None for v in values) else None
-    for name in ("input_estimate", "tool_requests"):
+    for field in ("lookups", "operations", "reused", "rejected"):
+        sums[field] = sum(row.get(field, 0) for row in records)
+    for name in ("input_estimate", "tool_requests", "operation_counts"):
         totals = {}
         for row in records:
             for k, v in row.get(name, {}).items():
@@ -121,7 +136,7 @@ def run(root, servers, args):
     for model in models:
         group = []
         for case in cases:
-            row = trial(model, servers, case, args.steps)
+            row = trial(model, servers, case, args.steps, args.compact)
             group.append(row)
             results.append(row)
             status = row["error"] or ("pass" if row["pass"] else "miss")
@@ -131,13 +146,18 @@ def run(root, servers, args):
             )
         totals.append(summary(model, group))
     if args.json:
-        print(json.dumps({"results": results, "summary": totals}, ensure_ascii=False))
+        print(
+            json.dumps(
+                {"compact": args.compact, "results": results, "summary": totals},
+                ensure_ascii=False,
+            )
+        )
     else:
         print(
-            "model                      correct  tokens  seconds  cache/input   tools   errors"
+            "model                      correct  tokens  seconds  cache/input   tools   ops  lookups   errors"
         )
         for row in totals:
             ratio = f"{row['cached'] / row['input']:.0%}" if row["input"] else "?"
             print(
-                f"{row['model']:26} {row['correct']:>2}/{row['cases']:<3} {row['tokens']:>8}  {row['seconds']:>6}   {ratio:>8} {row['tools']:>7} {row['errors']:>7}"
+                f"{row['model']:26} {row['correct']:>2}/{row['cases']:<3} {row['tokens']:>8}  {row['seconds']:>6}   {ratio:>8} {row['tools']:>7} {row['operations']:>5} {row['lookups']:>8} {row['errors']:>7}"
             )

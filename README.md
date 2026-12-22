@@ -35,6 +35,7 @@ tiny ask --live 'Trace a decision from Git history to the current code.'
 tiny models
 tiny ask --trace 'Where is a retry scheduled? Cite the relevant code.'
 tiny ask --tokens 'Which tool selects the review model?'
+tiny ask --compact --trace 'Trace how a model request times out.'
 tiny ask --continue 'What happens if the model is unavailable?'
 tiny ask --no-save --steps 6 --extra-steps 3 'Trace how a candidate reaches review.'
 ```
@@ -72,9 +73,46 @@ Use `tiny journal recent` and `tiny journal digest tiny-SESSION_ID` to inspect
 entries. Treat notes as unverified, model-written evidence. A note or answer
 can contain sensitive project information. Use `--no-save` for sensitive work.
 
+## Experimental single-tool mode
+
+Start with `tiny --compact`, add `--compact` to `tiny ask`, or use
+`tiny bench --compact --json` for a comparison. Run `tiny --compact tools`
+to see the model-facing prompt and the single `run` schema. The standard
+mode stays available without flags.
+
+The model sends one string with newline-separated Tiny commands. For
+example, from the Tiny checkout you can try the same parser without a
+model, key, session or journal write:
+
+```sh
+tiny run 'symbols Proxy' 'sig ask agent.py' 'outline working.py @500' 'callers invoke' 'sig ask agent.py'
+```
+
+The parser only maps documented commands to existing operations. Quoting
+keeps spaces together. There are no shell substitutions, pipes or arbitrary
+executables. Independent reads run in groups of up to four, with at most 16
+lines per model turn and 8,192 characters per packet. Bad lines are reported
+alongside successful siblings. Each packet gets one tool response, with
+numbered, individually managed results. `@N` limits a result to 120–6,000
+characters. `restore r1` brings back the stored result within the original
+source tool's own limits. Near the soft context limit, compact mode shortens
+new excerpts before insertion to preserve earlier cached messages. Explicit
+context edits can still invalidate the prefix.
+
+Use `tiny run 'help journal' 'help kyb' 'help context'` for more operations.
+The same project boundaries and privacy rules apply. The direct CLI cannot
+stage a journal note. Model-written notes still require note mode.
+
+Benchmark fields separate `turns` (model requests), `tools` (tool calls),
+`operations` (valid requests inside the packets, including repeats), and
+`lookups` (reads sent to the existing tool adapters, including failed reads).
+`operation_counts`, `reused` and `rejected` provide more detail. Input estimates
+for the whole packet are attributed to `run`. A smaller number of packets
+does not guarantee fewer reads, tokens or cache writes.
+
 ## How Tiny chooses a source
 
-The model chooses tools during `ask`. `tiny tools` prints the initial system prompt
+The model chooses tools during `ask`. In standard mode `tiny tools` prints the initial system prompt
 and the three model-facing descriptions for code, git and tools. Edit `prompt.md` and the guides
 in `tools/` in Tiny's own installation. On the next invocation the CLI fills in
 operation signatures from `bridge.py`. Arguments in brackets are optional.

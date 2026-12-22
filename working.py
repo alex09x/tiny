@@ -42,14 +42,19 @@ class WorkingSet:
         self.entries = {}
         self.seen = {}
         self.hits = 0
+        self.lookups = 0
         self.failures = {}
         self.checklist = ""
         self.trimmed = 0
+        self.keep_prefix = False
 
     def size(self):
         return sum(len(e.message["content"]) for e in self.entries.values())
 
     def trim(self, keep):
+        if self.keep_prefix:
+            return
+
         # Retire discovery lists before the definitions they led to.
         def priority(item):
             name = item[1].label.split()[-1]
@@ -160,6 +165,17 @@ class WorkingSet:
                 self.seen[key] = rid
                 self.entries[rid] = entry = Entry(label, message, data)
                 entry.replace(data, "full")
+                if self.keep_prefix:
+                    # Shrink the newest result instead of invalidating the cache
+                    # for every previously sent message. Restore stays explicit.
+                    available = self.budget - self.size() + len(message["content"])
+                    limit = min(call.get("_cap") or 6000, max(480, available))
+                    if len(message["content"]) > limit:
+                        entry.replace(data, "excerpt")
+                        message["content"] = (
+                            message["content"][: limit - 12] + " [truncated]"
+                        )
+                        self.trimmed += 1
                 self.trim(rid)
         except (TypeError, KeyError, ValueError, TinyError) as exc:
             why = str(exc) if isinstance(exc, TinyError) else "Invalid tool arguments"

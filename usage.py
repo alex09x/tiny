@@ -24,6 +24,8 @@ def category(call):
     try:
         fn = resolve(call)["function"]
         group = fn["name"]
+        if group == "run":
+            return "run"
         args = json.loads(fn["arguments"])
         action = args["action"]
         if group == "tools" and action == "describe" and args["group"] in OPTIONAL:

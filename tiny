@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bench
+import compact
 from agent import DEFAULT_MODEL, GUIDES, Proxy, ask, schema, supported, system_prompt
 from bridge import TOOLS, Server, TinyError, clean, preview
 from dispatcher import INITIAL
@@ -85,6 +86,12 @@ def options(cli, child=False):
         help="show measured totals and estimated input by source",
     )
     cli.add_argument(
+        "--compact",
+        action="store_true",
+        default=default(False),
+        help="experiment with one multi-command tool called run",
+    )
+    cli.add_argument(
         "--trace",
         action="store_true",
         default=default(False),
@@ -103,9 +110,13 @@ def parser():
     options(cli)
     commands = cli.add_subparsers(dest="command")
     bench.configure(commands)
+    demo = commands.add_parser(
+        "run", help="execute quoted Tiny lookups directly, without a model"
+    )
+    demo.add_argument("lines", nargs="+", metavar="COMMAND")
     commands.add_parser("sessions", help="list local conversations for this checkout")
     guides = commands.add_parser("tools", help="print the instructions the model sees")
-    guides.add_argument("group", nargs="?", choices=[*GUIDES, "tools", "prompt"])
+    guides.add_argument("group", nargs="?", choices=[*GUIDES, "tools", "run", "prompt"])
     commands.add_parser(
         "doctor", help="check the project and the two MCP servers offline"
     )
@@ -178,6 +189,7 @@ def converse(args, root, servers):
             writer=writer,
             live=args.live or sys.stderr.isatty(),
             breakdown=args.tokens,
+            compact=args.compact,
         )
         print(answer, flush=True)
         session.append(question, answer)
@@ -194,12 +206,13 @@ def main():
     args = parser().parse_args()
     if args.command == "tools":
         if args.group in (None, "prompt"):
-            print(system_prompt())
-        for name in INITIAL if args.group is None else (*GUIDES, "tools"):
-            if args.group in (None, name):
-                print(
-                    f"\n[{name}]\n{schema(name, notes=not args.no_save and args.journal == 'note')['function']['description']}"
-                )
+            print(system_prompt(args.compact))
+            if args.group == "prompt":
+                return
+        initial = ("run",) if args.compact else INITIAL
+        for name in initial if args.group is None else (args.group,):
+            guide = schema(name, notes=not args.no_save and args.journal == "note")
+            print(f"\n[{name}]\n{guide['function']['description']}")
         return
     if args.command == "models":
         for row in Proxy(None).request("models")["data"]:
@@ -222,7 +235,11 @@ def main():
         "journal": Server(root, "journal"),
     }
     try:
-        if args.command == "bench":
+        if args.command == "run":
+            from agent import invoke
+
+            print(compact.direct(servers, args.lines, invoke))
+        elif args.command == "bench":
             bench.run(root, servers, args)
         elif args.command == "doctor":
             for group, server in servers.items():
