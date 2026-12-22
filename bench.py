@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+import cache_report
 from agent import DEFAULT_MODEL, Proxy, ask, supported
 from bridge import TinyError, clean
 
@@ -97,6 +98,11 @@ def summary(model, records):
         for k in ("tokens", "cached", "input", "tools", "turns", "seconds")
     }
     sums["seconds"] = round(sums["seconds"], 2)
+    sums.update(
+        cache_report.summary(
+            [step for row in records for step in row.get("usage_steps", [])]
+        )
+    )
     for name in ("output", "cache_write", "input_excluding_cache_reads", "reasoning"):
         values = [row.get(name) for row in records]
         sums[name] = sum(values) if all(v is not None for v in values) else None
@@ -154,10 +160,12 @@ def run(root, servers, args):
         )
     else:
         print(
-            "model                      correct  tokens  seconds  cache/input   tools   ops  lookups   errors"
+            "model                      correct  tokens  seconds  cache/input  prefix≈   peak in   tools   ops  lookups   errors"
         )
         for row in totals:
-            ratio = f"{row['cached'] / row['input']:.0%}" if row["input"] else "?"
+            ratio = cache_report.percent(row["cache_share"])
+            reuse = cache_report.percent(row["prefix_reuse"])
+            peak = cache_report.count(row["peak_input"])
             print(
-                f"{row['model']:26} {row['correct']:>2}/{row['cases']:<3} {row['tokens']:>8}  {row['seconds']:>6}   {ratio:>8} {row['tools']:>7} {row['operations']:>5} {row['lookups']:>8} {row['errors']:>7}"
+                f"{row['model']:26} {row['correct']:>2}/{row['cases']:<3} {row['tokens']:>8}  {row['seconds']:>6}   {ratio:>8} {reuse:>8} {peak:>9} {row['tools']:>7} {row['operations']:>5} {row['lookups']:>8} {row['errors']:>7}"
             )

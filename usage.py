@@ -8,6 +8,7 @@
 import json
 from collections import Counter
 
+import cache_report
 from bridge import TOOLS
 from dispatcher import OPTIONAL, resolve
 from working import ACTIONS
@@ -79,11 +80,12 @@ def estimate(packet, catalog, prior, prompt_tokens):
 class Usage:
     def __init__(self, history_length):
         self.prior = history_length
+        self.prefix = cache_report.Prefix()
         self.steps = []
         self.parts = Counter()
         self.calls = Counter()
 
-    def record(self, packet, catalog, usage, calls):
+    def record(self, packet, catalog, usage, calls, *, model=None):
         tokens = usage.get("prompt_tokens") or 0
         details = usage.get("prompt_tokens_details") or {}
         for call in calls:
@@ -111,6 +113,8 @@ class Usage:
                 "tool_turn": bool(calls),
             }
         )
+        step = self.steps[-1]
+        step.update(self.prefix.observe(packet, catalog, model, step))
 
     def export(self):
         def total(name):
@@ -131,6 +135,7 @@ class Usage:
             else {},
             "tool_requests": dict(self.calls),
             "usage_steps": self.steps,
+            **cache_report.summary(self.steps),
         }
 
     def display(self):
@@ -141,7 +146,13 @@ class Usage:
         lines = [
             f"Tokens · in {count('input')} · out {count('output')} · total {count('total')}",
             f"  cached reads {count('cached')} · writes {count('cache_write')} · reasoning {count('reasoning')}",
+            cache_report.totals_line(cache_report.summary(self.steps)),
         ]
+        if self.steps:
+            data = cache_report.summary(self.steps)
+            lines.append(
+                f"  results · {data['new_tool_chars']:,} new chars · {data['tool_chars']:,} sent incl. repeats · {data['prefix_changes']} prefix changes"
+            )
         if self.parts and count("input") != "?":
             lines.append("Estimated input by UTF-8 share, including repeated context")
             for name, value in self.parts.most_common():

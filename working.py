@@ -46,39 +46,21 @@ class WorkingSet:
         self.failures = {}
         self.checklist = ""
         self.trimmed = 0
-        self.keep_prefix = False
 
     def size(self):
         return sum(len(e.message["content"]) for e in self.entries.values())
 
-    def trim(self, keep):
-        if self.keep_prefix:
-            return
-
-        # Retire discovery lists before the definitions they led to.
-        def priority(item):
-            name = item[1].label.split()[-1]
-            if name in {
-                "code.search",
-                "code.files",
-                "code.symbols",
-                "code.outline",
-                "kyb.context",
-            }:
-                return 0
-            return 2 if name == "code.definition" else 1
-
-        for rid, entry in sorted(self.entries.items(), key=priority):
-            if self.size() <= self.budget:
-                break
-            if (
-                rid != keep
-                and not entry.pinned
-                and entry.state == "full"
-                and len(entry.original) > 300
-            ):
-                entry.replace(entry.original[:140] + "… [context.restore]", "evicted")
-                self.trimmed += 1
+    def admit(self, entry, limit):
+        # Only explicit context operations may replace a previously sent result.
+        available = self.budget - self.size()
+        entry.replace(entry.original, "full")
+        cap = min(limit or 6000, max(480, available))
+        if len(entry.message["content"]) > cap:
+            entry.replace(entry.original, "excerpt")
+            entry.message["content"] = (
+                entry.message["content"][: cap - 12] + " [truncated]"
+            )
+            self.trimmed += 1
 
     def control(self, args):
         action = args.get("action")
@@ -124,9 +106,8 @@ class WorkingSet:
         else:
             if action == "pin":
                 entry.pinned = True
-            if action == "restore" or entry.state in ("evicted", "dropped"):
+            if action == "restore" or entry.state in ("excerpt", "dropped"):
                 entry.replace(entry.original, "full")
-        self.trim(rid)
         return f"{rid} {entry.state}" + (" pinned" if entry.pinned else "")
 
     def handle(self, call, run, turn, emit, trace=False):
@@ -163,20 +144,9 @@ class WorkingSet:
                 rid = f"r{len(self.entries) + 1}"
                 label = f"{rid} turn {turn} {group}.{args['action']}"
                 self.seen[key] = rid
-                self.entries[rid] = entry = Entry(label, message, data)
-                entry.replace(data, "full")
-                if self.keep_prefix:
-                    # Shrink the newest result instead of invalidating the cache
-                    # for every previously sent message. Restore stays explicit.
-                    available = self.budget - self.size() + len(message["content"])
-                    limit = min(call.get("_cap") or 6000, max(480, available))
-                    if len(message["content"]) > limit:
-                        entry.replace(data, "excerpt")
-                        message["content"] = (
-                            message["content"][: limit - 12] + " [truncated]"
-                        )
-                        self.trimmed += 1
-                self.trim(rid)
+                entry = Entry(label, message, data)
+                self.admit(entry, call.get("_cap"))
+                self.entries[rid] = entry
         except (TypeError, KeyError, ValueError, TinyError) as exc:
             why = str(exc) if isinstance(exc, TinyError) else "Invalid tool arguments"
             message["content"] = f"Cannot run tool: {why}"

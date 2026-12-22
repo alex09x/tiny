@@ -182,7 +182,6 @@ class Runs:
     def execute(
         self, messages, work, servers, calls, turn, emit, trace, invoke, writer
     ):
-        work.keep_prefix = True
         remaining = LIMIT
         for call in calls:
             group = Bundle()
@@ -238,7 +237,7 @@ class Runs:
                     if item["function"]["name"] == "context":
                         control = json.loads(item["function"]["arguments"])
                         if (
-                            control["action"] == "restore"
+                            control["action"] in ("restore", "pin")
                             and control["id"] in work.entries
                         ):
                             original = work.entries[control["id"]].message

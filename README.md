@@ -160,7 +160,24 @@ schemas for cache reuse. A one-turn question sends no schemas. With just one tur
 there is no lookup. `--extra-steps N` lets the model claim up to six additional
 turns once. The default reserve is zero. Use `--trace` to see arguments, remaining
 turns, recent input tokens, cumulative usage, cache hits and elapsed time.
-Token counts come from the proxy and are not an invoice.
+Token counts come from the proxy and are not an invoice. Per-turn status
+shows the current input size, the nominal window when known (1M for
+`claude-sonnet-5-6`), cache share and estimated prefix reuse. The proxy or
+account may impose other limits.
+
+- Cache share is cache reads divided by all input. A question with many
+  repeated requests can have a high share and still use more total tokens.
+- Prefix reuse estimates how much of the previous input was read from cache.
+  Tiny caps each estimate at the previous input size and treats a change of
+  model as zero reuse. The first turn has no previous input. For a summary,
+  add the matched counts and divide by the sum of the previous input sizes
+  across valid pairs within questions. Missing values show as a dash.
+- The provider does not identify which request supplied each cached token.
+  Tiny also compares local fingerprints of the model, schemas and previous
+  messages. A changed prefix and a cache miss are distinct events.
+- Peak input is the largest single prompt. Peak context includes the output
+  from that same turn when computing each turn's size. Total traffic adds all
+  turns, including resends.
 
 Use `--tokens` for a question-level breakdown or `--trace` for the breakdown
 and the actual sequence of calls. Input already includes cache reads and writes.
@@ -171,9 +188,11 @@ resends, and rounds the shares to match that turn's measured input.
 This adds no requests and does not read the local journal for accounting.
 
 During a question, Tiny reuses identical tool results. The model can list,
-pin, drop, summarize or restore them using `context`. A 48,000-character soft
-limit on active results retires old search lists before implementations.
-Pinned results and the newest lookup can exceed this limit. Original results
+pin, drop, summarize or restore them using `context`. Both modes shorten
+incoming results near the 48,000-character soft budget. Previously sent
+messages stay unchanged until an explicit context operation. A new result
+keeps up to 480 characters if the budget is exhausted, unless a lower limit
+was requested. Restored results may exceed that budget. Original results
 remain in process memory until the current question ends. A large function
 can be read in slices with `tiny code definition SYMBOL --path FILE --start 80 --end 120`.
 Use `--detail signature` for just the declaration from the numbered response.
@@ -205,7 +224,12 @@ tiny bench --steps 4 --json
 
 Only `--list` avoids model calls. Each model runs every selected case.
 JSON output includes answers, time, turns, requested tools and measured usage.
-`usage_steps` lists per-turn counters. `input_estimate` gives the approximate
+`usage_steps` lists per-turn counters. The fields `cache_share` and
+`prefix_reuse` are fractions, with null for unavailable estimates.
+`prefix_unchanged` compares the locally sent prefix. `tool_chars` counts
+result characters on each request, including repeats. `new_tool_chars`
+counts the results appended since the previous request. Neither includes
+the meter. `input_estimate` gives the approximate
 input breakdown and `tool_requests` counts requests by operation. The cache
 fraction uses input tokens as its denominator. Run focused tests with
 `prod-code exec --no-pull -- python3 -B -m unittest -v test_usage`.

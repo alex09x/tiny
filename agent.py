@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+import cache_report
 import compact as grouped
 import dispatcher
 from batch import batch
@@ -247,7 +248,7 @@ def ask(
 
     start = time.monotonic()
     tokens = cached = last_input = turn = 0
-    total_input = calls_seen = 0
+    calls_seen = 0
     while turn < work.steps:
         turn += 1
         final = turn == work.steps
@@ -255,7 +256,7 @@ def ask(
             f"[Tiny turn {turn}/{work.steps}, {work.steps - turn} remaining, "
             f"{0 if final else work.extra} extra available. Last input {last_input} tokens, "
             f"{tokens} total, {cached} cached. {work.size()} result chars, "
-            f"{work.hits} duplicates, {work.trimmed} evictions, {time.monotonic() - start:.1f}s.]"
+            f"{work.hits} duplicates, {work.trimmed} excerpts, {time.monotonic() - start:.1f}s.]"
         )
         if work.checklist:
             meter += "\nCurrent checklist: " + work.checklist
@@ -274,10 +275,10 @@ def ask(
         last_input = usage.get("prompt_tokens") or 0
         cached += (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
         tokens += usage.get("total_tokens") or 0
-        total_input += last_input
         calls = message.get("tool_calls") or []
         catalog = [] if final and turn == 1 else proxy.catalog
-        accounting.record(packet, catalog, usage, calls)
+        model = clean(str(result.get("model") or proxy.model))
+        accounting.record(packet, catalog, usage, calls, model=model)
         if stats is not None:
             stats.update(
                 tokens=tokens,
@@ -292,30 +293,32 @@ def ask(
             if runs:
                 stats["operation_counts"] = dict(runs.operations)
                 stats["rejected"] = runs.errors
-        model = clean(str(result.get("model") or proxy.model))
+        current = accounting.steps[-1]
+        summary = cache_report.summary(accounting.steps)
         if live:
 
             def bar(fraction):
                 n = min(16, round(16 * fraction))
                 return "█" * n + "░" * (16 - n)
 
-            ratio = cached / max(total_input, 1)
             emit(
                 f"╭─ {model} · step {turn}/{work.steps} · {time.monotonic() - start:.1f}s\n"
-                f"│ input {last_input:,} tokens · total {tokens:,} · tools {calls_seen} · reused {work.hits}\n"
-                f"│ cache   {bar(ratio)} {ratio:.0%} of input\n"
+                f"│ {cache_report.context_line(accounting.steps)}\n"
+                f"│ total {tokens:,} · tools {calls_seen} · reused {work.hits} · new input {cache_report.count(current['input_excluding_cache_reads'])}\n"
                 f"╰ results {bar(work.size() / work.budget)} {work.size():,}/{work.budget:,} chars"
             )
             if work.checklist:
                 emit("  " + work.checklist)
         else:
             emit(
-                f"· {model}  {turn}/{work.steps}  input {last_input or '?'}  "
-                f"total {tokens or '?'}  cache {cached}  {time.monotonic() - start:.1f}s"
+                f"· {model}  {turn}/{work.steps}  total {tokens or '?'}  {time.monotonic() - start:.1f}s  "
+                f"{cache_report.context_line(accounting.steps)}"
             )
         if trace:
             emit(f"  {meter} tools={'off' if final else 'on'}")
         if not calls:
+            if not (breakdown or trace):
+                emit(cache_report.totals_line(summary))
             if runs:
                 emit(
                     f"  {turn} model turns · {calls_seen} run calls · {sum(runs.operations.values())} operations · {work.lookups} lookups · {work.hits} reused · {runs.errors} rejected"
