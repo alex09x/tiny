@@ -107,9 +107,11 @@ class DialogTest(unittest.TestCase):
         self.assertEqual(first["model"], DEFAULT_MODEL)
         self.assertEqual(
             {t["function"]["name"] for t in first["tools"]},
-            {"code", "journal", "kyb", "context", "git"},
+            {"code", "git", "tools"},
         )
-        self.assertNotIn("tools", last)
+        self.assertEqual(first["tools"], last["tools"])
+        self.assertNotIn("tool_choice", first)
+        self.assertEqual("none", last["tool_choice"])
         self.assertEqual(last["messages"][: len(first["messages"])], first["messages"])
         meter = last["messages"][-1]["content"]
         for part in (

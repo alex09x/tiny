@@ -53,7 +53,13 @@ class WorkingSet:
         # Retire discovery lists before the definitions they led to.
         def priority(item):
             name = item[1].label.split()[-1]
-            if name in {"code.search", "code.symbols", "code.outline", "kyb.context"}:
+            if name in {
+                "code.search",
+                "code.files",
+                "code.symbols",
+                "code.outline",
+                "kyb.context",
+            }:
                 return 0
             return 2 if name == "code.definition" else 1
 

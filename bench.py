@@ -84,6 +84,15 @@ def summary(model, records):
         for k in ("tokens", "cached", "input", "tools", "turns", "seconds")
     }
     sums["seconds"] = round(sums["seconds"], 2)
+    for name in ("output", "cache_write", "input_excluding_cache_reads", "reasoning"):
+        values = [row.get(name) for row in records]
+        sums[name] = sum(values) if all(v is not None for v in values) else None
+    for name in ("input_estimate", "tool_requests"):
+        totals = {}
+        for row in records:
+            for k, v in row.get(name, {}).items():
+                totals[k] = totals.get(k, 0) + v
+        sums[name] = totals
     return {
         "model": model,
         "correct": sum(row["pass"] for row in records),

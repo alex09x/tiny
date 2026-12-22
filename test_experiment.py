@@ -115,8 +115,21 @@ class Experiment(unittest.TestCase):
         self.assertIn("open: retry", proxy.complete.call_args.args[0][-1]["content"])
         self.assertIn("cache", str(lines))
         self.assertEqual(
-            stats, {"tokens": 480, "input": 420, "cached": 200, "turns": 2, "tools": 1}
+            {
+                k: stats[k]
+                for k in ("tokens", "input", "cached", "turns", "tools", "output")
+            },
+            {
+                "tokens": 480,
+                "input": 420,
+                "cached": 200,
+                "turns": 2,
+                "tools": 1,
+                "output": 60,
+            },
         )
+        self.assertEqual(sum(stats["input_estimate"].values()), 420)
+        self.assertEqual(stats["input_excluding_cache_reads"], 220)
 
     @patch("history.executable", return_value=("/trusted/kyb", {}))
     @patch("history.subprocess.run")

@@ -13,8 +13,10 @@ import sys
 import time
 from pathlib import Path
 
+import dispatcher
 from batch import batch
 from bridge import TOOLS, TinyError, clean, preview
+from usage import Usage
 from working import ACTIONS, WorkingSet
 
 HOME = Path(__file__).resolve().parent
@@ -37,6 +39,8 @@ def system_prompt():
 
 
 def schema(group, *, notes=False):
+    if group == "tools":
+        return dispatcher.discovery(notes)
     actions = ACTIONS if group == "context" else TOOLS[group]
     description = (HOME / "tools" / GUIDES[group]).read_text(encoding="utf-8").strip()
     if notes and group == "journal":
@@ -58,6 +62,8 @@ def schema(group, *, notes=False):
                 if name in ("line", "start", "end", "character")
                 else "string"
             }
+    if "detail" in fields:
+        fields["detail"]["enum"] = ["signature", "full"]
     return {
         "type": "function",
         "function": {
@@ -108,6 +114,7 @@ class Proxy:
         self.fallback = None if model else "pi/gpt-6-luna"
         self.key = credential()
         self.notes = False
+        self.catalog = None
 
     def request(self, path, body=None):
         conn = http.client.HTTPConnection("127.0.0.1", 8317, timeout=90)
@@ -143,8 +150,13 @@ class Proxy:
 
     def turn(self, messages, *, final=False):
         body = {"model": self.model, "messages": messages, "stream": False}
-        if not final:
-            body["tools"] = [schema(k, notes=self.notes) for k in GUIDES]
+        # A single answer-only call has no prefix to preserve.
+        if not final or any(m["role"] == "tool" for m in messages):
+            body["tools"] = self.catalog or [
+                schema(k, notes=self.notes) for k in dispatcher.INITIAL
+            ]
+            if final:
+                body["tool_choice"] = "none"
         return self.request("chat/completions", body)
 
 
@@ -195,6 +207,7 @@ def ask(
     writer=None,
     stats=None,
     live=False,
+    breakdown=False,
 ):
     messages = [
         {"role": "system", "content": system_prompt()},
@@ -202,7 +215,17 @@ def ask(
         {"role": "user", "content": question},
     ]
     work = WorkingSet(steps, extra)
+    accounting = Usage(len(history))
     proxy.notes = writer is not None and writer.mode == "note"
+    proxy.catalog = [schema(k, notes=proxy.notes) for k in dispatcher.INITIAL]
+
+    def dispatch(clients, call, log):
+        if call["function"].get("name") == "tools":
+            guide = dispatcher.describe(call, schema, proxy.notes)
+            log("  tools.describe")
+            return guide
+        return invoke(clients, call, log)
+
     start = time.monotonic()
     tokens = cached = last_input = turn = 0
     total_input = calls_seen = 0
@@ -233,12 +256,16 @@ def ask(
         cached += (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
         tokens += usage.get("total_tokens") or 0
         total_input += last_input
+        calls = message.get("tool_calls") or []
+        catalog = [] if final and turn == 1 else proxy.catalog
+        accounting.record(packet, catalog, usage, calls)
         if stats is not None:
             stats.update(
                 tokens=tokens,
                 cached=cached,
                 turns=turn,
                 input=stats.get("input", 0) + last_input,
+                **accounting.export(),
             )
         model = clean(str(result.get("model") or proxy.model))
         if live:
@@ -263,8 +290,9 @@ def ask(
             )
         if trace:
             emit(f"  {meter} tools={'off' if final else 'on'}")
-        calls = message.get("tool_calls") or []
         if not calls:
+            if breakdown or trace:
+                emit(accounting.display())
             answer = message.get("content")
             if not isinstance(answer, str) or not answer.strip():
                 raise TinyError("Empty model reply")
@@ -280,7 +308,8 @@ def ask(
         calls_seen += len(calls)
         if stats is not None:
             stats["tools"] = calls_seen
+        resolved = [dispatcher.resolve(c) for c in calls]
         messages.extend(
-            batch(work, servers, calls, turn, emit, trace or live, invoke, writer)
+            batch(work, servers, resolved, turn, emit, trace or live, dispatch, writer)
         )
     raise TinyError("Invalid turn budget")

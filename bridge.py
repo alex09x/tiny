@@ -26,11 +26,12 @@ TOOLS = {
     "code": {
         "outline": ("path", ""),
         "symbols": ("query", "path"),
-        "definition": ("symbol", "path start end"),
-        "location": ("path line character", "start end"),
+        "definition": ("symbol", "path detail start end"),
+        "location": ("path line character", "detail start end"),
         "references": ("symbol", "path"),
         "callers": ("symbol", "path"),
         "search": ("query", "path"),
+        "files": ("query", "path"),
     },
     "journal": {
         "recent": ("", ""),
@@ -52,6 +53,35 @@ def clean(text):
 
 def preview(text):
     return clean(text[:6000]) + ("\n[truncated]" if len(text) > 6000 else "")
+
+
+def signature(text):
+    """Keep the declaration lines from the numbered prod-code response."""
+    import re
+
+    output = []
+    start = None
+    depth = 0
+    for raw in text.splitlines():
+        if "Definition:" in raw and (loc := re.search(r":(\d+):\d+\s*$", raw)):
+            start = int(loc[1])
+            output.append(raw)
+            continue
+        index, sep, code = raw.partition("|")
+        if not sep or not index.strip().isdecimal() or (start and int(index) < start):
+            continue
+        # Function parameters can span several source lines.
+        depth += code.count("(") - code.count(")")
+        if depth <= 0:
+            code = code.partition("{")[0].rstrip()
+            if "): " in code:
+                code = code.partition("): ")[0] + "):"
+        output.append(index + "|" + code)
+        if depth <= 0 or len(output) >= 16:
+            break
+    if not output:
+        raise TinyError("No numbered declaration. Try full detail or outline.")
+    return preview("\n".join(output)[:1200])
 
 
 def tool_input(root, group, action, args):
@@ -109,6 +139,8 @@ def tool_input(root, group, action, args):
         data.update(max_items=60, max_bytes=6000)
     if group == "code" and action == "location":
         return "code_definition", data
+    if group == "code" and action == "files":
+        return "code_search", dict(data, files=True, limit=5)
     return f"{group}_{action}", data
 
 
@@ -202,6 +234,13 @@ class Server:
 
     def call(self, action, args):
         name, params = tool_input(self.root, self.group, action, args)
+        detail = params.pop("detail", "full")
+        if detail not in ("signature", "full") or (
+            detail == "signature" and ("start" in params or "end" in params)
+        ):
+            raise TinyError(
+                "Choose signature alone or full with an optional line range"
+            )
         bounds = None
         if name == "code_definition" and ("start" in params or "end" in params):
             bounds = (params.pop("start", 1), params.pop("end", 10_000_000))
@@ -210,6 +249,19 @@ class Server:
             raise TinyError(f"MCP server does not offer {name}")
         result = self.request("tools/call", {"name": name, "arguments": params})
         text = "\n".join(x["text"] for x in result["content"] if x["type"] == "text")
+        if name == "code_search" and not result.get("isError"):
+            import re
+
+            # Keep source excerpts and locations. Drop internal rank diagnostics.
+            text = "\n".join(
+                re.sub(
+                    r"^(\s*\d+\.\s+.+?:\d+)\s{2,}(?:declaration|name or path|full text or path|path|file name|query context) #\d+.*$",
+                    r"\1",
+                    line,
+                )
+                for line in text.splitlines()
+                if not line.lstrip().startswith("attribution [score ")
+            )
         if self.group == "code" and "is ambiguous (" in text[:250].lower():
             return (
                 preview(text[:1600])
@@ -219,6 +271,8 @@ class Server:
             raise TinyError(
                 f"{name} failed. Check the identifier and file before retrying."
             )
+        if detail == "signature":
+            return signature(text)
         if bounds:
             selected = []
             for line in text.splitlines():

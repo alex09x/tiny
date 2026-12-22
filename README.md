@@ -17,10 +17,13 @@ tiny --continue
 tiny sessions
 tiny --resume SESSION_ID
 tiny tools
+tiny tools tools
 tiny tools journal
 tiny kyb context --topic review
 tiny code outline src
+tiny code files main.py
 tiny code definition main --path src/main.py
+tiny code definition main --path src/main.py --detail signature
 tiny journal recent
 tiny journal search 'retry delay'
 tiny journal why src/main.py 42
@@ -31,6 +34,7 @@ tiny git diff HEAD~1 src/main.py
 tiny ask --live 'Trace a decision from Git history to the current code.'
 tiny models
 tiny ask --trace 'Where is a retry scheduled? Cite the relevant code.'
+tiny ask --tokens 'Which tool selects the review model?'
 tiny ask --continue 'What happens if the model is unavailable?'
 tiny ask --no-save --steps 6 --extra-steps 3 'Trace how a candidate reaches review.'
 ```
@@ -70,11 +74,18 @@ can contain sensitive project information. Use `--no-save` for sensitive work.
 
 ## How Tiny chooses a source
 
-The model chooses tools during `ask`. `tiny tools` prints the system prompt and
-tool descriptions exactly as Tiny presents them. Edit `prompt.md` and the guides
+The model chooses tools during `ask`. `tiny tools` prints the initial system prompt
+and the three model-facing descriptions for code, git and tools. Edit `prompt.md` and the guides
 in `tools/` in Tiny's own installation. On the next invocation the CLI fills in
 operation signatures from `bridge.py`. Arguments in brackets are optional.
 An inspected project cannot supply its own guides or enable additional tools.
+
+The model can request the complete journal, kyb or context guide with
+`tools(action="describe", group="journal")`. It can call a known operation
+directly with `tools(action="call", group="journal", args={"action":"recent"})`.
+Both forms preserve the same provider schema list and the original permission
+checks. To inspect a deferred guide, run `tiny tools journal`, `tiny tools kyb`
+or `tiny tools context`.
 
 Use code for current behavior, journal for the history of a change and KYB
 for documented decisions. Direct CLI queries select the source explicitly.
@@ -102,15 +113,24 @@ for documented decisions. Direct CLI queries select the source explicitly.
 
 ## Scope
 
-Tiny exposes only the operations listed by `tiny tools`.
+Tiny restricts each tool group to its declared operations.
 No model-controlled shell, custom commands, source edits, tests or workspace override.
 This is a tool allowlist, not a sandbox for the installed MCP servers.
 Each question has six model turns by default. Set `--steps` between 1 and 12.
-The last turn always requests an answer without tools. With just one turn
+The last turn disables calls with `tool_choice=none` while retaining the earlier
+schemas for cache reuse. A one-turn question sends no schemas. With just one turn
 there is no lookup. `--extra-steps N` lets the model claim up to six additional
 turns once. The default reserve is zero. Use `--trace` to see arguments, remaining
 turns, recent input tokens, cumulative usage, cache hits and elapsed time.
 Token counts come from the proxy and are not an invoice.
+
+Use `--tokens` for a question-level breakdown or `--trace` for the breakdown
+and the actual sequence of calls. Input already includes cache reads and writes.
+Reasoning, when reported, is part of output. A question mark means a counter
+was unavailable. The proxy supplies totals, not per-field counts. Tiny estimates
+the input share of each source from its relative UTF-8 size on each turn, including
+resends, and rounds the shares to match that turn's measured input.
+This adds no requests and does not read the local journal for accounting.
 
 During a question, Tiny reuses identical tool results. The model can list,
 pin, drop, summarize or restore them using `context`. A 48,000-character soft
@@ -118,11 +138,16 @@ limit on active results retires old search lists before implementations.
 Pinned results and the newest lookup can exceed this limit. Original results
 remain in process memory until the current question ends. A large function
 can be read in slices with `tiny code definition SYMBOL --path FILE --start 80 --end 120`.
+Use `--detail signature` for just the declaration from the numbered response.
+This is a local, best-effort excerpt of up to 16 lines and 1,200 characters.
+Use `--detail full` (default) or a line range to verify behavior.
 Answers go to stdout. Progress, traces and local journal excerpts go to stderr.
 
 The model selects individual operations. Up to four independent reads run
 concurrently. Results return in request order. Identical failures are reused
-within the question. For ambiguous names use `code.location` with one-based
+within a question. `code.files` requests file matches from prod-code's existing
+search. Tiny removes search ranking diagnostics and retains locations and source
+excerpts. For ambiguous names use `code.location` with one-based
 line and character. `context.checklist` tracks open questions in the active
 turn loop. `--live` shows progress and arguments and is automatic on a terminal.
 
@@ -141,6 +166,8 @@ tiny bench --steps 4 --json
 ```
 
 Only `--list` avoids model calls. Each model runs every selected case.
-JSON output includes answers, time, turns, requested tool calls and token
-counts. The cache fraction uses input tokens as its denominator. Run focused
-tests with `prod-code exec --no-pull -- python3 -B -m unittest -v test_experiment`.
+JSON output includes answers, time, turns, requested tools and measured usage.
+`usage_steps` lists per-turn counters. `input_estimate` gives the approximate
+input breakdown and `tool_requests` counts requests by operation. The cache
+fraction uses input tokens as its denominator. Run focused tests with
+`prod-code exec --no-pull -- python3 -B -m unittest -v test_usage`.
