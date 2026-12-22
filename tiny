@@ -117,6 +117,11 @@ def parser():
     run = commands.add_parser("ask", help="ask a question via the local proxy")
     run.add_argument("question")
     options(run, child=True)
+    edit = commands.add_parser(
+        "edit", help="draft a patch in a disposable HEAD worktree"
+    )
+    edit.add_argument("question")
+    options(edit, child=True)
     for group, actions in TOOLS.items():
         group_cli = commands.add_parser(group, help=f"query {group} without a model")
         sub = group_cli.add_subparsers(dest="action", required=True)
@@ -126,7 +131,7 @@ def parser():
                 op.add_argument(key, type=int if key in ("line", "character") else str)
             for key in optional.split():
                 op.add_argument(
-                    "--" + key, type=int if key in ("start", "end") else str
+                    "--" + key, type=int if key in ("start", "end", "line") else str
                 )
     return cli
 
@@ -215,6 +220,11 @@ def main():
         return
     root = project(args.repo)
     print(f"Tiny · {clean(str(root))}", file=sys.stderr)
+    if args.command == "edit":
+        import editing
+
+        editing.run(root, args)
+        return
     if args.command == "sessions":
         from datetime import datetime, timezone
 

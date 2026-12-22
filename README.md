@@ -1,6 +1,7 @@
 # Tiny
 
-Tiny explores a Git project without editing source files. `prod-code mcp` looks
+Tiny explores a Git project. Only `tiny edit` can write source, in a disposable
+worktree created for that request. `prod-code mcp` looks
 up code, Git provides commit history, `kyb journal mcp` reads local sessions
 and `kyb context` retrieves shared project knowledge.
 Each command starts in the nearest Git checkout and closes its servers when it exits.
@@ -49,6 +50,27 @@ checkout explicitly, use `tiny --repo /path/to/project doctor`. Tiny reads the e
 journal. It never installs hooks or backfills earlier conversations.
 A new project can have an empty journal.
 
+## Draft a patch
+
+```sh
+tiny edit 'Fix the off-by-one error in src/pages.py. Zero items need zero pages.'
+```
+
+Tiny checks out the current commit in a private, detached Git worktree.
+Staged changes, local modifications and untracked files stay in your original
+checkout. The model can read code and Git history in the temporary checkout.
+It returns literal text replacements. It cannot supply commands or workflow steps.
+
+The host accepts one unique replacement per tracked, visible UTF-8 file, up
+to six files. It rejects links, binary files and files larger than 2 MB.
+The host requests an in-memory prod-code preview, checks the source fingerprints
+again and applies the changes inside the temporary worktree. It saves the Git
+diff under `~/.local/state/tiny/<checkout>/patches/` and prints it. Use
+`tiny edit --no-save '...'` to print the patch without saving a copy.
+The worktree is removed on completion or a handled error. Review the patch
+before using it. No tests run automatically. The command does not commit,
+push, update your branch, write to the journal or save conversation history.
+
 ## Conversations
 
 Run `tiny` for an interactive conversation. Type `/new` to start over or `/quit`
@@ -91,6 +113,23 @@ four. The excerpts can omit comments, blank lines and indentation. Use a
 normal read to verify detailed behavior. The file selection is heuristic and may
 miss the right code. There is no automatic journal or shared KYB lookup.
 With just one allowed turn, Tiny sends no tools or initial excerpts.
+
+For an explicit symbol and a question about dependencies, Tiny first tries
+`code_slice`. For callers and comparisons, it builds a read-only workflow.
+Each symbol resolves to a path, line and column. Only successful resolutions
+feed the next steps. Up to three named symbols can be compared. For example,
+
+```sh
+tiny ask 'Who calls Proxy.turn and what does it depend on?'
+tiny ask 'Compare Git.read and Git.tracked.'
+tiny ask 'Trace the data flow of delay in Job::delay_ms at line 130.'
+tiny run 'flow Job::delay_ms delay 130'
+```
+
+The first three examples require the corresponding symbols in the checkout.
+The fourth runs without a model. The first context reports the selected tool.
+Automatic reads are restricted to eligible tracked source paths. Index results
+may be incomplete. When no usable location is found, Tiny tries regular lookup.
 
 For named constants Tiny tries structural declaration matches and includes
 up to two small examples of each constant in use. For qualified
@@ -195,7 +234,9 @@ for documented decisions. Direct CLI queries select the source explicitly.
 ## Scope
 
 Tiny restricts each tool group to its declared operations.
-No model-controlled shell, custom commands, source edits, tests or workspace override.
+No model-controlled shell, custom commands, tests or workspace override.
+The read-only tool catalog exposes no write operation. The separate edit
+command accepts declarative replacements only.
 This is a tool allowlist, not a sandbox for the installed MCP servers.
 Each question has six model turns by default. Set `--steps` between 1 and 12.
 The last turn disables calls with `tool_choice=none` while retaining the earlier

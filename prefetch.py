@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
 
 import exact as declarations
+import relation_context
 from bridge import TinyError
 from discovery import search
 from queries import COMMON, FLAG, QUALIFIED, declaration, literals, topics
@@ -93,62 +94,6 @@ def clues(q):
             and member not in found
         ):
             found.insert(0, member)
-    hints.difference_update(
-        {
-            "requests",
-            "request",
-            "questions",
-            "files",
-            "turns",
-            "results",
-            "lookup",
-            "lookups",
-            "answers",
-            "instructions",
-            "words",
-            "evidence",
-            "model",
-            "repository",
-            "root",
-            "implementation",
-            "given",
-            "provided",
-            "data",
-            "under",
-            "example",
-            "format",
-            "response",
-            "responses",
-            "and",
-            "the",
-            "for",
-            "not",
-            "are",
-            "use",
-            "you",
-            "can",
-            "all",
-            "this",
-            "that",
-            "from",
-            "only",
-            "give",
-            "its",
-            "json",
-            "have",
-            "two",
-            "how",
-            "one",
-            "many",
-            "markdown",
-            "external",
-            "services",
-            "modify",
-            "run",
-            "most",
-            "six",
-        }
-    )
     hints.update(
         w[:-1]
         for w in list(hints)
@@ -200,7 +145,7 @@ def parallel(server, items, fn):
                 yield items[start + j], job.result()
 
 
-def collect(servers, question):
+def collect(servers, question, stats=None):
     terms, hints = clues(question)
     git = servers["git"]
     code = servers["code"]
@@ -209,10 +154,15 @@ def collect(servers, question):
     scores, anchors = paths(question, names, hints)
     usable = set(names)
     explicit_files = {path for path in scores if scores[path] >= 65}
-    probes = 0
+    context, probes = relation_context.lookup(
+        code, question, explicit_files, SOURCES, usable, BUDGET, stats
+    )
+    if context:
+        return context, probes
     wanted = declarations.names(question, SOURCES)
     if wanted and not explicit_files:
-        context, probes = declarations.excerpts(code, wanted, usable, hints, BUDGET)
+        context, count = declarations.excerpts(code, wanted, usable, hints, BUDGET)
+        probes += count
         if context:
             return context, probes
     work = (
@@ -379,14 +329,16 @@ def collect(servers, question):
 
 
 def seed(servers, question, emit, stats):
+    report = {} if stats is None else stats
     try:
-        context, probes = collect(servers, question)
+        context, probes = collect(servers, question, report)
     except (TinyError, OSError, ValueError, KeyError):
         emit("  Initial lookup unavailable. Using regular tools.")
         return question
     if stats is not None:
         stats.update(initial_lookups=probes, initial_chars=len(context))
-    emit(f"  Initial context · {probes} probes · {len(context)} chars")
+    strategy = report.get("initial_strategy", "source")
+    emit(f"  Initial context · {strategy} · {probes} probes · {len(context)} chars")
     if not context:
         return question
     return (

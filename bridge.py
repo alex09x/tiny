@@ -36,7 +36,7 @@ TOOLS = {
         "supertypes": ("symbol", "path"),
         "type_at": ("path line character", ""),
         "structural_search": ("path pattern", ""),
-        "slice": ("symbol", "path"),
+        "slice": ("symbol", "path variable line"),
         "workflow": ("symbol", ""),
         "search": ("query", "path"),
         "files": ("query", "path"),
@@ -161,7 +161,9 @@ def tool_input(root, group, action, args):
         # No caller-supplied steps, previews, verification, or writes.
         data.update(include=["body", "callers"], max_bytes=4096, timeout_ms=3500)
     if group == "code" and action == "slice":
-        data.update(depth=1, max_bytes=3200)
+        from relations import manual_slice
+
+        return "code_slice", manual_slice(data)
     if group == "code" and action in ("callers", "callees"):
         data.update(depth=1, budget_secs=3)
     if group == "code" and action == "text":

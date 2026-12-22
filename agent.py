@@ -41,7 +41,8 @@ def supported(model):
 
 def system_prompt(compact=False, fast=False):
     if fast:
-        return (HOME / "prompt-fast.md").read_text(encoding="utf-8").strip()
+        text = (HOME / "prompt-fast.md").read_text(encoding="utf-8").strip()
+        return text.replace("{{limit}}", str(grouped.LIMIT))
     hint = (
         f"Batch up to {grouped.LIMIT} independent lookups into one run per turn."
         if compact
@@ -185,7 +186,7 @@ class Proxy:
 def invoke(servers, call, emit):
     fn = call["function"]
     group = fn["name"]
-    if group not in TOOLS:
+    if group not in TOOLS or group not in servers:
         raise TinyError("Unknown operation")
     try:
         args = json.loads(fn["arguments"])
@@ -232,6 +233,7 @@ def ask(
     breakdown=False,
     compact=False,
     fast=True,
+    draft=None,
 ):
     clock = Timings()
     # Sonnet needed more follow-up reads with excerpts. Keep its full windows.
@@ -245,7 +247,7 @@ def ask(
         question = prefetch.seed(servers, question, emit, stats)
         clock.prefetch = time.monotonic() - clock.started
     messages = [
-        {"role": "system", "content": system_prompt(compact, fast)},
+        {"role": "system", "content": draft or system_prompt(compact, fast)},
         *history,
         {"role": "user", "content": question},
     ]

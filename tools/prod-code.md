@@ -8,7 +8,7 @@ Choose separate calls. Start with an identifier or concept. From the results tak
 - references — Find uses of a type, field or function.
 - callers — Find functions calling a specific function.
 - callees — List outgoing calls and their locations.
-- slice — Read a definition with its direct dependencies within a byte limit.
+- slice — Read a definition and its dependencies. Pair variable and line for backward data flow.
 - workflow — Fetch a definition and its callers together. Accepts only a symbol.
 - implementations — List concrete implementations.
 - supertypes — Follow the type hierarchy upward.

@@ -39,6 +39,7 @@ FIXED = {
     "type": ("code", "type_at", "path line character"),
     "ast": ("code", "structural_search", "path pattern"),
     "slice": ("code", "slice", "symbol path?"),
+    "flow": ("code", "slice", "symbol variable line path?"),
     "trace": ("code", "workflow", "symbol"),
     "def": ("code", "definition", "symbol path?"),
     "sig": ("code", "definition", "symbol path?"),
@@ -61,6 +62,7 @@ HELP = {
         "def NAME [FILE] for exact definitions, sig for signatures. "
         "refs, callers, callees, impls, parents and slice take NAME [FILE]. "
         "slice includes direct dependencies. trace NAME returns body and callers. "
+        "flow NAME VARIABLE LINE [FILE] for backward data flow. "
         "type FILE LINE COLUMN. ast PATH 'PATTERN' uses structural syntax matching."
     ),
     "journal": "recent; search TEXT; why PATH LINE; digest SESSION; events SESSION [START END]. Only the user sees local excerpts.",
