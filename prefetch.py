@@ -119,10 +119,6 @@ def clues(q):
             "format",
             "response",
             "responses",
-        }
-    )
-    hints.difference_update(
-        [
             "and",
             "the",
             "for",
@@ -151,7 +147,7 @@ def clues(q):
             "run",
             "most",
             "six",
-        ]
+        }
     )
     hints.update(
         w[:-1]
