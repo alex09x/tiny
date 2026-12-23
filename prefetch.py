@@ -6,9 +6,11 @@
 """One bounded prod-code read batch for names the user actually supplied."""
 
 import re
+from contextlib import suppress
 from pathlib import PurePosixPath
 
 from bridge import TinyError
+from discovery import declared
 
 BUDGET = 8400
 LIMIT = 4
@@ -111,6 +113,13 @@ def collect(servers, question, stats=None):
     targets = requests(question, tracked)
     if not targets:
         return "", 0
+    code.start()
+    # A read by name alone waits for the analyzer to index a new checkout. A path from
+    # the search index counts as given, so a test that the user names is shown.
+    with suppress(TinyError):
+        for target in targets:
+            if "path" not in target and (match := declared(code, target["symbol"])):
+                target["path"] = match.path
     steps = [
         {"id": f"r{i}", "tool": "read", "args": obj, "on_error": "continue"}
         for i, obj in enumerate(targets)
@@ -118,11 +127,10 @@ def collect(servers, question, stats=None):
     plan = {
         "steps": steps,
         "outputs": [s["id"] for s in steps],
-        "timeout_ms": 1500,
+        "timeout_ms": 2500,
         "max_bytes": 65536,
         "structured": True,
     }
-    code.start()
     response = code.request("tools/call", {"name": "code_workflow", "arguments": plan})
     if stats is not None:
         stats["initial_strategy"] = "code_workflow.read"

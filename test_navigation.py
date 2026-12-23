@@ -12,7 +12,9 @@ from unittest.mock import Mock
 
 from bridge import Server, TinyError, tool_input
 from compact import parse
+from discovery import unindexed
 from history import Git
+from prefetch import collect
 from working import WorkingSet
 
 
@@ -149,6 +151,104 @@ class SourceReads(unittest.TestCase):
             tool_input(self.root, "code", "text", {"query": "Lookup"}),
             tool_input(self.root, "code", "symbols", {"query": "Lookup"}),
         )
+
+    def cold(self, *places, owners=("scan", "scan")):
+        """An analyzer that still indexes. Only the text and declaration indexes answer."""
+        busy = "did not finish within 1600 ms; the analyzer may be busy indexing"
+        hits = "\n".join(
+            f" {n}. [function] {owner}::walk  {place}\n    fn walk() {{}}"
+            for n, (place, owner) in enumerate(zip(places, owners), 1)
+        )
+        item = {"path": "lib/entry.rs", "start_line": 7, "end_line": 9, "handle": "h"}
+        item["text"] = "/// Walks.\nfn walk() {\n}\n"
+
+        def answer(method, params, timeout=45):
+            name = params["name"]
+            if name == "code_workflow":
+                step = {"id": "r0", "status": "ok", "value": item}
+                return {"structuredContent": {"status": "complete", "steps": [step]}}
+            texts = {"code_search": hits, "code_grep": "lib/entry.rs:9 walk()"}
+            text = texts.get(name, f"{name} {busy}")
+            error = name not in texts
+            return {"isError": error, "content": [{"type": "text", "text": text}]}
+
+        self.server.names = {
+            "code_definition",
+            "code_references",
+            "code_search",
+            "code_workflow",
+        }
+        self.server.quick = True
+        self.server.request = Mock(side_effect=answer)
+
+    def asked(self, name):
+        calls = [c.args[1] for c in self.server.request.call_args_list]
+        return [c["arguments"] for c in calls if c["name"] == name]
+
+    def test_lookups_do_not_wait_for_a_new_index(self):
+        self.cold("lib/entry.rs:8")
+        text = self.server.call("definition", {"symbol": "walk"})
+        self.assertIn("    8 | fn walk() {", text)
+        (plan,) = self.asked("code_workflow")
+        target = {"symbol": "walk", "path": "lib/entry.rs"}
+        self.assertEqual(plan["steps"][0]["args"], target)
+        self.assertNotIn("apply", plan)
+        text = self.server.call("definition", {"symbol": "walk", "detail": "signature"})
+        self.assertIn("8 | fn walk()", text)
+        self.assertNotIn("Walks", text)
+        text = self.server.call("references", {"symbol": "scan::walk"})
+        self.assertIn("busy indexing", text)
+        self.assertIn("lib/entry.rs:9", text)
+        # The path of a declaration does not limit where it is used.
+        unindexed(self.server, "code_references", target, "busy")
+        everywhere = {"pattern": r"\bwalk\b", "max_results": 10}
+        self.assertEqual(self.asked("code_grep"), [everywhere] * 2)
+
+    def test_header_names_a_line_of_the_declaration_it_shows(self):
+        # An overload at line 3, its implementation at line 8.
+        self.cold("lib/entry.rs:3", "lib/entry.rs:8")
+        text = self.server.call("definition", {"symbol": "walk"})
+        self.assertTrue(text.startswith("Definition: lib/entry.rs:7:1\n"), text)
+
+    def test_unclear_name_returns_candidates_and_the_real_reason(self):
+        for second, owners in (
+            ("app/entry.rs:3", ("scan", "scan")),
+            ("lib/entry.rs:30", ("Left", "Right")),
+        ):
+            self.cold("lib/entry.rs:8", second, owners=owners)
+            with self.assertRaisesRegex(TinyError, "(?s)busy indexing.*" + second):
+                self.server.call("definition", {"symbol": "walk"})
+            self.assertFalse(self.asked("code_workflow"))
+        self.server.quick = False
+        with self.assertRaisesRegex(TinyError, "code_definition failed.*busy indexing"):
+            self.server.call("definition", {"symbol": "walk"})
+
+    def test_first_context_shows_the_test_that_the_user_names(self):
+        self.cold("lib/entry_tests.rs:8")
+        request = self.server.request.side_effect
+
+        def answer(method, params, timeout=45):
+            reply = request(method, params)
+            for step in reply.get("structuredContent", {}).get("steps", []):
+                step["value"]["path"] = "lib/entry_tests.rs"
+            return reply
+
+        self.server.request.side_effect = answer
+        git = Mock(tracked=Mock(return_value=["lib/entry_tests.rs"]))
+        clients = {"code": self.server, "git": git}
+        text, _ = collect(clients, "Why does issue_7::walk fail?")
+        self.assertEqual(text, "")
+        text, _ = collect(clients, "Why does scan::walk fail?")
+        self.assertIn("8 fn walk() {", text)
+
+    def test_first_context_survives_a_missing_search_index(self):
+        self.cold("lib/entry.rs:8")
+        self.server.names.remove("code_search")
+        git = Mock(tracked=Mock(return_value=["lib/entry.rs"]))
+        text, _ = collect({"code": self.server, "git": git}, "Explain scan::walk")
+        self.assertIn("8 fn walk() {", text)
+        (plan,) = self.asked("code_workflow")
+        self.assertEqual(plan["steps"][0]["args"], {"symbol": "scan::walk"})
 
     def test_small_follow_up_stays_useful_after_soft_budget(self):
         w = WorkingSet(4, budget=480)

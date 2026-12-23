@@ -59,6 +59,12 @@ def preview(text):
     return clean(text[:6000]) + ("\n[truncated]" if len(text) > 6000 else "")
 
 
+def reason(reply, root):
+    """What a server says about its failed call, without the advice below it."""
+    text = "\n".join(x["text"] for x in reply["content"] if x["type"] == "text")
+    return clean(text).replace(str(root), ".").strip().partition("\n\n")[0][:200]
+
+
 def signature(text):
     """Keep the declaration lines from the numbered prod-code response."""
     import re
@@ -270,9 +276,12 @@ class Server(Transport):
                 + "\nUse code.location(path line character) from one candidate."
             )
         if result.get("isError"):
-            raise TinyError(
-                f"{name} failed. Check the identifier and file before retrying."
-            )
+            why = reason(result, self.root)
+            if "budget_ms" not in params or "symbol" not in params:
+                raise TinyError(f"{name} failed. {why}")
+            from discovery import unindexed
+
+            text = unindexed(self, name, params, why)
         if detail == "signature":
             return signature(text)
         if bounds:
