@@ -34,6 +34,10 @@ The JSON includes the suite and grader fingerprints, Git revisions, prod-code ve
 
 For live candidates, `operation_times` groups Git and MCP calls by operation. Each group records `calls`, `total_ms` and `max_ms`. Requests can run concurrently and include the initial lookup, so use the phase timers for wall time. The counters contain no filenames, tool arguments or replies. If Tiny could not confirm a patch, `internal_reason` gives a category such as `package_filter_required`, `no_affected_tests` or `unknown`. The independent grader still evaluates the patch.
 
+Each live result records `verification_requests` (calls to prod-code's affected-test runner) and `extra_turns` beyond the configured budget. Tiny may grant one repair turn after a failed proposal. The historical bug prompts instruct the model to avoid running tests. Tiny can still run project tests automatically on the host, including filters proposed by the model. Include these checks and the actual turn count when comparing against another harness. The independent grader runs separately.
+
+The runner asks prod-code to remove the temporary checkout's node copies after every trial, including failed attempts. This cleanup is outside the measured time. If cleanup cannot be confirmed, stderr shows the exact checkout to retry.
+
 ## Fixtures and isolation
 
 - R01–R12 require a single return-expression repair. Tests exercise 91 boundary conditions.

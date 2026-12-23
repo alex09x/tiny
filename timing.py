@@ -10,9 +10,24 @@ import sys
 import time
 
 # Benchmark-only counters. No paths, arguments, model text or command output.
-WORKFLOW = frozenset(["apply", "plan_checks", "preview", "read", "rollback", "verify_changed"])
+WORKFLOW = frozenset(
+    ["apply", "plan_checks", "preview", "read", "rollback", "verify_changed"]
+)
 READS = frozenset(
-    ["code_definition", "code_outline", "code_references", "code_search", "code_source", "code_grep", "code_symbols", "code_slice", "code_flow", "code_callers", "code_callees"]
+    [
+        "code_definition",
+        "code_outline",
+        "code_references",
+        "code_search",
+        "code_source",
+        "code_grep",
+        "code_symbols",
+        "code_slice",
+        "code_flow",
+        "code_callers",
+        "code_callees",
+        "code_validate_edits",
+    ]
 )
 BUCKETS = WORKFLOW | READS | {"git", "git_worktree", "mcp_start", "workflow", "other"}
 

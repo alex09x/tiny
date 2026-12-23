@@ -187,14 +187,18 @@ def tool_input(root, group, action, args):
     return f"{group}_{action}", data
 
 
-def executable(root, command):
+def executable(root, command, *, exclude=None):
+    def trusted(path):
+        target = Path(path).resolve()
+        return not target.is_relative_to(root) and (
+            exclude is None or not target.is_relative_to(exclude)
+        )
+
     paths = os.pathsep.join(
-        p
-        for p in os.get_exec_path()
-        if os.path.isabs(p) and not Path(p).resolve().is_relative_to(root)
+        p for p in os.get_exec_path() if os.path.isabs(p) and trusted(p)
     )
     exe = shutil.which(command, path=paths)
-    if not exe or Path(exe).resolve().is_relative_to(root):
+    if not exe or not trusted(exe):
         raise TinyError(f"Missing trusted {command} on PATH")
     env = {k: v for k, v in os.environ.items() if not k.startswith("TINY_")}
     env["PATH"] = paths
@@ -202,8 +206,9 @@ def executable(root, command):
 
 
 class Server(Transport):
-    def __init__(self, root, group):
+    def __init__(self, root, group, *, exclude=None):
         super().__init__(root, group)
+        self.exclude = exclude
         self.quick = False
         self.peers = {}
         self.handles = {}
@@ -213,7 +218,7 @@ class Server(Transport):
         if index == 0:
             return self
         if index not in self.peers:
-            self.peers[index] = type(self)(self.root, self.group)
+            self.peers[index] = type(self)(self.root, self.group, exclude=self.exclude)
         self.peers[index].quick = self.quick
         self.peers[index].handles = self.handles
         return self.peers[index]
@@ -223,7 +228,7 @@ class Server(Transport):
             return
         self.disconnect()
         command, *args = SERVERS[self.group]
-        exe, env = executable(self.root, command)
+        exe, env = executable(self.root, command, exclude=self.exclude)
         self.connect(exe, args, env)
 
     def call(self, action, args):

@@ -141,6 +141,27 @@ class EditTest(unittest.TestCase):
             apply(Mock(root=tree), {"files": [dict(self.edit, base_sha256=digest)]})
         self.assertFalse(tree.exists())
 
+    def test_isolated_server_and_lanes_exclude_original_project_from_path(self):
+        local = self.root / "bin"
+        local.mkdir()
+        with tempfile.TemporaryDirectory() as external:
+            for folder in (local, Path(external)):
+                binary = folder / "prod-code"
+                binary.write_text("fixture")
+                binary.chmod(0o700)
+            with (
+                editing.isolated(self.root, None) as code,
+                patch.dict(
+                    os.environ, {"PATH": os.pathsep.join((str(local), external))}
+                ),
+            ):
+                for lane in (code, code.lane(1)):
+                    with patch.object(lane, "connect") as start:
+                        lane.start()
+                    exe, _, env = start.call_args.args
+                    self.assertEqual(exe, str(Path(external) / "prod-code"))
+                    self.assertNotIn(str(local), env["PATH"].split(os.pathsep))
+
     def test_node_copy_goes_after_the_tree_also_on_failure(self):
         with (
             patch("editing.executable", return_value=("prod-code", {})) as trusted,

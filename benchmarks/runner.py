@@ -9,15 +9,17 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
 from agent import DEFAULT_MODEL, supported
-from bridge import TinyError
+from bridge import TinyError, executable
 from timing import BUCKETS
 
 from . import HOME, ROOT, cases, checkout, digest, git
@@ -92,7 +94,11 @@ def diagnostics(log):
         r"^  Tests · (passed|failed|unverified)(?: · (.*))?$", log, re.MULTILINE
     )
     state, detail = rows[-1] if rows else (None, "")
-    info = {"internal": state, "operation_times": buckets}
+    info = {
+        "internal": state,
+        "operation_times": buckets,
+        "verification_requests": buckets.get("verify_changed", {}).get("calls", 0),
+    }
     if state == "unverified":
         reasons = {
             "Package-wide tests require": "package_filter_required",
@@ -105,6 +111,9 @@ def diagnostics(log):
             "incomplete coverage": "incomplete_coverage",
             "no confirmed tests": "no_confirmed_tests",
             "tool_unavailable": "tool_unavailable",
+            "timed_out": "timed_out",
+            "no_tests_matched": "no_tests_matched",
+            "no-tests-matched": "no_tests_matched",
             "not_started": "not_started",
             "MCP timeout": "mcp_timeout",
         }
@@ -142,6 +151,8 @@ def candidate(task, root, model, steps):
     log = proc.stderr.decode(errors="replace")
     measurements = usage(log)
     measurements["exit"] = proc.returncode
+    if "turns" in measurements:
+        measurements["extra_turns"] = max(0, measurements["turns"] - steps)
     measurements.update(diagnostics(log))
     if proc.returncode and not proc.stdout:
         reason = re.search(
@@ -152,11 +163,37 @@ def candidate(task, root, model, steps):
     return proc.stdout, measurements
 
 
+def drop_copy(root):
+    """Remove only this trial's node mirror, after local cleanup. Never mask its verdict."""
+    try:
+        exe, env = executable(HOME, "prod-code", exclude=root)
+        result = subprocess.run(
+            [exe, "drop", "--path", str(root), "--wait", "30"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=50,
+            check=False,
+        )
+        if result.returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError, TinyError):
+        pass
+    print(
+        f"Could not confirm node cleanup. Retry prod-code drop --path {shlex.quote(str(root))}",
+        file=sys.stderr,
+    )
+
+
 def trial(task, repo, model, steps, attempt, replay):
     row = {"id": task["id"], "group": task["group"], "model": model, "attempt": attempt}
     try:
-        with tempfile.TemporaryDirectory(prefix="tiny-case-") as tmp:
-            root = Path(tmp) / "project"
+        with (
+            ExitStack() as cleanup,
+            tempfile.TemporaryDirectory(prefix="tiny-case-") as tmp,
+        ):
+            root = Path(tmp).resolve() / "project"
+            cleanup.callback(drop_copy, root)
             checkout(root, task, repo)
             row["snapshot"] = git(root, "rev-parse", "HEAD").decode().strip()
             if replay:

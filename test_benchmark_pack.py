@@ -14,7 +14,7 @@ from unittest.mock import patch
 from benchmarks import DATA, apply_patch, cases, checkout, git
 from benchmarks.grade import grade, rust, verdict
 from benchmarks.report import aggregate, compare, delta
-from benchmarks.runner import candidate, contract, diagnostics, export, usage
+from benchmarks.runner import candidate, contract, diagnostics, export, trial, usage
 from bridge import TinyError
 
 
@@ -103,6 +103,8 @@ class FrozenPack(unittest.TestCase):
             ("No affected tests. private/path", "no_affected_tests"),
             ("Same failing tests on HEAD. private/path", "baseline_failure"),
             ("worker message with private/path", "unknown"),
+            ("pkg rust timed_out (0 passed, 0 failed)", "timed_out"),
+            ("pkg rust no_tests_matched (0 passed, 0 failed)", "no_tests_matched"),
         ]:
             log = f"  Tests · unverified · {detail}\n".encode()
             proc = subprocess.CompletedProcess([], 2, b"diff", log)
@@ -156,6 +158,57 @@ class FrozenPack(unittest.TestCase):
             },
         )
         self.assertIsNone(metrics["internal"])
+
+    def test_analysis_has_separate_timing_and_host_checks(self):
+        from timing import operation
+
+        label = operation("tools/call", {"name": "code_validate_edits"})
+        self.assertEqual(label, "code_validate_edits")
+        stats = diagnostics(
+            f"Tiny timing · {label} · 157 ms\nTiny timing · verify_changed · 120 ms\n"
+        )
+        self.assertEqual(stats["operation_times"][label]["total_ms"], 157)
+        self.assertEqual(stats["verification_requests"], 1)
+
+    def test_trial_drops_only_disposable_copy_even_on_error(self):
+        task = cases("v1", ["R01"])[0]
+        seen = []
+
+        def answer(task, root, *_):
+            seen.append(root.resolve())
+            raise OSError("provider exited")
+
+        with (
+            patch("benchmarks.runner.candidate", side_effect=answer),
+            patch("benchmarks.runner.drop_copy") as drop,
+        ):
+            row = trial(task, self.d, "mock", 6, 1, None)
+        self.assertEqual(row["status"], "error")
+        self.assertFalse(seen[0].exists())
+        self.assertNotEqual(seen[0], self.d)
+        drop.assert_called_once_with(seen[0])
+
+    def test_cleanup_uses_only_the_trial_path_and_reports_busy(self):
+        from unittest.mock import Mock
+
+        from benchmarks.runner import drop_copy
+
+        root = self.d / "deleted trial"
+        with (
+            patch(
+                "benchmarks.runner.executable", return_value=("/trusted/prod-code", {})
+            ),
+            patch(
+                "benchmarks.runner.subprocess.run", return_value=Mock(returncode=1)
+            ) as run,
+            patch("builtins.print") as warn,
+        ):
+            drop_copy(root)
+        self.assertEqual(
+            run.call_args.args[0],
+            ["/trusted/prod-code", "drop", "--path", str(root), "--wait", "30"],
+        )
+        self.assertIn(str(root), warn.call_args.args[0])
 
     def test_turn_accounting_covers_repair(self):
         text = "  2 model turns · 1 run calls · 3 operations\nTokens · in 1,010 · out 4 · total 1,014\n  cached reads 800 · writes 10\n"

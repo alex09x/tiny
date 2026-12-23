@@ -72,7 +72,7 @@ def isolated(root, base):
     code = None
     try:
         with checkout(root, base) as (tree, _):
-            code = Server(tree, "code")
+            code = Server(tree, "code", exclude=root)
             try:
                 yield code
             finally:
