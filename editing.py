@@ -7,13 +7,14 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from bridge import Server, TinyError, clean
+from bridge import Server, TinyError, clean, executable
 from edit_analysis import analysis
 from edit_checks import (
     Result,
@@ -63,6 +64,38 @@ def checkout(root, base=None):
                     raise TinyError(
                         f"Unable to unregister temporary worktree {tree}"
                     ) from e
+
+
+@contextmanager
+def isolated(root, base):
+    """The code server of a disposable checkout. No copy stays, here or on a node."""
+    code = None
+    try:
+        with checkout(root, base) as (tree, _):
+            code = Server(tree, "code")
+            try:
+                yield code
+            finally:
+                code.close()
+    finally:
+        # The nodes hold no copy for a server that sent no request.
+        if code and code.counter:
+            hand_back(root, tree)
+
+
+def hand_back(root, tree):
+    """Free the node copy of a removed checkout. One Rust build in it takes gigabytes."""
+    with suppress(TinyError, OSError):
+        exe, env = executable(root, "prod-code")
+        # Nobody waits for this. A lost copy only stays until the node needs the space.
+        subprocess.Popen(
+            [exe, "drop", "--path", str(tree), "--wait", "60"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
 
 
 def clean_base(root, base, draft):
@@ -117,12 +150,8 @@ def verify_patch(
         return named or report
     if report.retryable and not awaited(report, f"{question} {suggested}"):
         emit("  Comparing failed checks with unchanged HEAD")
-        with checkout(root, base) as (tree, _):
-            control = Server(tree, "code")
-            try:
-                report = relative(report, verify(control, changes))
-            finally:
-                control.close()
+        with isolated(root, base) as control:
+            report = relative(report, verify(control, changes))
     if not named:
         return report
     # The weaker result decides, so its detail comes first.
@@ -175,12 +204,8 @@ class Proposals:
                     .decode()
                     .strip()
                 )
-            with checkout(self.root, self.base) as (tree, _):
-                code = Server(tree, "code")
-                try:
-                    self.evaluate(code, plan, emit)
-                finally:
-                    code.close()
+            with isolated(self.root, self.base) as code:
+                self.evaluate(code, plan, emit)
         except (TinyError, OSError, ValueError, KeyError, TypeError) as exc:
             self.error = (
                 clean(str(exc))[:700]

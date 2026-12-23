@@ -141,6 +141,32 @@ class EditTest(unittest.TestCase):
             apply(Mock(root=tree), {"files": [dict(self.edit, base_sha256=digest)]})
         self.assertFalse(tree.exists())
 
+    def test_node_copy_goes_after_the_tree_also_on_failure(self):
+        with (
+            patch("editing.executable", return_value=("prod-code", {})) as trusted,
+            patch("editing.subprocess") as process,
+        ):
+            with editing.isolated(self.root, None):
+                pass
+            process.Popen.assert_not_called()
+
+            def drop(args, **_):
+                self.assertFalse(Path(args[3]).exists())
+
+            process.Popen.side_effect = drop
+            with (
+                self.assertRaisesRegex(TinyError, "bad edit"),
+                editing.isolated(self.root, None) as code,
+            ):
+                self.assertTrue(code.root.exists())
+                code.counter = 1
+                raise TinyError("bad edit")
+        trusted.assert_called_once_with(self.root, "prod-code")
+        self.assertEqual(
+            process.Popen.call_args.args[0],
+            ["prod-code", "drop", "--path", str(code.root), "--wait", "60"],
+        )
+
     def test_reject_dirty_file_and_preserve_the_index(self):
         with self.assertRaisesRegex(TinyError, "local changes"):
             editing.clean_base(

@@ -113,9 +113,10 @@ The terminal bell sounds when a patch is ready on an interactive terminal.
 Tiny saves patches under `~/.local/state/tiny/<checkout>/patches/`. With
 `--no-save` the patch goes to stdout instead. prod-code keeps its own
 checkpoints. Tiny removes its worktrees after completion, errors and handled
-interrupts. The original branch stays unchanged. The conversation remembers
-the answer, paths and status. Later requests start from the checkout and do
-not automatically stack saved patches.
+interrupts, and has prod-code drop their copies on the build nodes. The
+original branch stays unchanged. The conversation remembers the answer, paths
+and status. Later requests start from the checkout and do not automatically
+stack saved patches.
 
 ## Conversations
 
