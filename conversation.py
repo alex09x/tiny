@@ -76,7 +76,9 @@ def turn(args, root, servers, session, proxy, question, emit):
     writable = not args.read_only and args.steps > 1
     if pipe and not writable:
         raise TinyError("Edits need at least two turns")
-    editor = Proposals(root, test_name=args.test) if writable else None
+    editor = None
+    if writable:
+        editor = Proposals(root, test_name=args.test, question=question)
     writer = JournalWriter(
         root, "off" if args.no_save or args.read_only or pipe else args.journal
     )

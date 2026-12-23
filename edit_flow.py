@@ -6,9 +6,8 @@
 """The only write boundary in Tiny. The model cannot supply a workflow plan."""
 
 import hashlib
-import re
 
-from bridge import TinyError, tool_input
+from bridge import TinyError, reason, tool_input
 from edit_ops import Rejected, confined
 from history import Git
 
@@ -32,6 +31,8 @@ def call(code, action, args, *, seconds=24):
     )
     result = reply.get("structuredContent") or {}
     steps = result.get("steps") or []
+    if reply.get("isError") and not steps:
+        raise TinyError(f"{action}: {reason(reply, code.root)}")
     if result.get("truncated") or len(steps) != 1:
         raise TinyError(
             f"Incomplete {action} response. Check the installed prod-code version."
@@ -105,34 +106,9 @@ def prepared(code, plan, *, handles=None):
             **plan,
             "edits": [rebind(code, e, handles or {}) for e in plan["edits"]],
         }
-    draft = call(code, "preview", {**plan, "validate": True})
+    draft = call(code, "preview", plan)
     if not draft.get("files") or not draft.get("changes"):
         raise Rejected("The preview produced no changes")
-    validation = draft.get("validation") or {}
-    if validation.get("accepted") is False:
-        errors = [
-            (r.get("file"), i)
-            for r in validation.get("reports", [])
-            for i in r.get("items", [])
-            if i.get("severity") == "error"
-        ]
-        # New files may be invisible to an analyzer's overlay (#2381).
-        # Require a clean on-disk check of every affected error location.
-        changes = draft["changes"]
-        added = any(c["effect"] in {"create", "move"} for c in changes)
-        paths = {c.get("to", c["path"]) for c in changes}
-        if (
-            added
-            and errors
-            and len(errors) == validation.get("analyzer_errors")
-            and all(path in paths for path, _ in errors)
-        ):
-            draft["recheck"] = sorted({p for p, _ in errors})
-        else:
-            details = "; ".join(
-                f"{p}:{i.get('line')}: {i.get('message')}" for p, i in errors
-            )
-            raise Rejected("Analyzer errors: " + details[:1200])
     return draft
 
 
@@ -184,17 +160,6 @@ def apply(code, draft):
         raise TinyError("Could not confirm every applied file")
     written["_expected"] = expected
     confirm(root, written)
-    for name in draft.get("recheck", []):
-        reply = code.request(
-            "tools/call", {"name": "code_diagnostics", "arguments": {"path": name}}
-        )
-        text = "\n".join(
-            item["text"]
-            for item in reply.get("content", [])
-            if item.get("type") == "text"
-        )
-        if reply.get("isError") or not re.search(r"^.+: 0 error\(s\)", text):
-            raise Rejected(f"Diagnostics after apply in {name}: {text[:320]}")
     return written
 
 

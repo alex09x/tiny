@@ -6,9 +6,12 @@
 """Tiny accepts declarative patches. Only the host constructs workflow steps."""
 
 import json
+import re
 from pathlib import Path
 
 from bridge import TinyError
+
+TEST_NAME = re.compile(r"\w[\w:./ -]{0,199}")
 
 
 def proposal_tool():
@@ -40,7 +43,12 @@ def proposal_tool():
                         "type": "string",
                         "description": "Alternative unified diff.",
                     },
+                    "test": {
+                        "type": "string",
+                        "description": "Existing test that must pass: one the request names, or one covering the change. A module prefix runs all its tests. Empty if you know none.",
+                    },
                 },
+                "required": ["test"],
                 "additionalProperties": False,
             },
         },
@@ -156,12 +164,15 @@ def proposal(text):
     if (
         not isinstance(obj, dict)
         or not obj
-        or set(obj) - {"edits", "patch", "summary"}
+        or set(obj) - {"edits", "patch", "summary", "test"}
         or not isinstance(obj.get("summary", ""), str)
         or len(obj.get("summary", "")) > 2000
         or "\\u0000" in text
     ):
         raise Rejected("Expected only edits or patch")
+    test = obj.get("test", "")
+    if not isinstance(test, str) or (test and not TEST_NAME.fullmatch(test)):
+        raise Rejected("Expected one test name or module prefix in test")
     edits = obj.get("edits", [])
     if not isinstance(edits, list) or len(edits) > 128:
         raise Rejected("Maximum 128 edits")

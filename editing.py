@@ -10,10 +10,19 @@ import os
 import sys
 import tempfile
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from bridge import Server, TinyError, clean
-from edit_checks import Result, relative, touched_tests, verify
+from edit_analysis import analysis
+from edit_checks import (
+    Result,
+    awaited,
+    relative,
+    requested,
+    touched_tests,
+    verify,
+)
 from edit_flow import apply, call, diff, prepared
 from edit_ops import Rejected, confined, proposal
 from history import Git
@@ -81,30 +90,57 @@ def clean_base(root, base, draft):
         )
 
 
-def verify_patch(root, base, code, changes, test_name, emit):
+def run_named(code, changes, name, source, emit):
+    emit(f"  Running the tests named {name}")
+    report = verify(code, changes, name)
+    return replace(report, detail=f"{report.detail}\nOnly {name}, {source}")
+
+
+def verify_patch(
+    root, base, code, changes, test_name, emit, question="", suggested=None
+):
     tests = touched_tests(code.root, changes)
     if tests:
         return Result("unverified", "Existing test changed: " + ", ".join(tests))
-    report = verify(code, changes, test_name)
-    if not report.retryable:
+    if test_name:
+        return verify(code, changes, test_name)
+    # A test that the request names has to pass, even if it already fails on HEAD.
+    # Narrow checks can pass without it, so it runs first.
+    name = requested(code, question)
+    named = name and run_named(code, changes, name, "named in the request", emit)
+    if named and named.status == "failed":
+        return named
+    report = verify(code, changes)
+    if report.empty:
+        if not named and suggested:
+            named = run_named(code, changes, suggested, "chosen by the model", emit)
+        return named or report
+    if report.retryable and not awaited(report, f"{question} {suggested}"):
+        emit("  Comparing failed checks with unchanged HEAD")
+        with checkout(root, base) as (tree, _):
+            control = Server(tree, "code")
+            try:
+                report = relative(report, verify(control, changes))
+            finally:
+                control.close()
+    if not named:
         return report
-    emit("  Comparing failed checks with unchanged HEAD")
-    with checkout(root, base) as (tree, _):
-        control = Server(tree, "code")
-        try:
-            return relative(report, verify(control, changes, test_name))
-        finally:
-            control.close()
+    # The weaker result decides, so its detail comes first.
+    if report.status == "passed":
+        named, report = report, named
+    return replace(report, detail=f"{report.detail}\n{named.detail}")
 
 
 class Proposals:
     """A turn-scoped tool. Each call describes a complete patch against the same HEAD."""
 
-    def __init__(self, root, *, test_name=None):
+    def __init__(self, root, *, test_name=None, question=""):
         self.root = root
         self.handles = {}
         self.summary = ""
         self.test_name = test_name
+        self.question = question
+        self.suggested = None
         self.base = None
         self.data = None
         self.report = None
@@ -112,6 +148,11 @@ class Proposals:
         self.seen = set()
         self.error = None
         self.closed = False
+
+    @property
+    def open(self):
+        """Whether a rejected or failed proposal waits for its correction."""
+        return not self.closed and bool(self.error or self.report)
 
     def __call__(self, text, emit):
         if self.closed:
@@ -126,6 +167,7 @@ class Proposals:
                     "Unchanged proposal skipped. Stop and report the previous result."
                 )
             self.seen.add(key)
+            self.suggested = plan.pop("test", None)
             if self.base is None:
                 self.base = (
                     Git(self.root)
@@ -168,7 +210,22 @@ class Proposals:
         written = apply(code, draft)
         changes = written["changes"]
         paths = written["touched"]
-        report = verify_patch(self.root, self.base, code, changes, self.test_name, emit)
+        with analysis(code, changes) as analyzed:
+            analyzed()
+            report = verify_patch(
+                self.root,
+                self.base,
+                code,
+                changes,
+                self.test_name,
+                emit,
+                self.question,
+                self.suggested,
+            )
+            if not analyzed():
+                report = replace(
+                    report, detail=report.detail + " · no analyzer verdict"
+                )
         data = diff(code.root, written)
         clean_base(self.root, self.base, draft)
         self.paths, self.report, self.data = paths, report, data

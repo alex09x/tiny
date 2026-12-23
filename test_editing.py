@@ -80,7 +80,7 @@ class EditTest(unittest.TestCase):
                 sequence.append(step["tool"])
                 if step["tool"] == "preview":
                     self.assertNotIn("apply", args)
-                    self.assertTrue(step["args"]["validate"])
+                    self.assertEqual(step["args"], {"edits": [self.edit]})
                     value = {
                         "files": files,
                         "changes": [{"path": "app.py", "effect": "modify"}],

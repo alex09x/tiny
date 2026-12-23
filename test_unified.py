@@ -64,13 +64,13 @@ class Unified(unittest.TestCase):
         self.code = Mock(root=self.root)
         self.code.call.return_value = "source evidence"
 
-    def question(self, *responses, read_only=False):
+    def question(self, *responses, read_only=False, steps=5):
         self.proxy.complete.side_effect = responses
         return ask(
             {"code": self.code},
             self.proxy,
             "question",
-            5,
+            steps,
             Mock(),
             propose=None if read_only else self.editor,
         )
@@ -109,6 +109,18 @@ class Unified(unittest.TestCase):
         self.assertEqual(
             git(self.root, "worktree", "list", "--porcelain").count(b"worktree "), 1
         )
+
+    def test_failure_on_the_last_tool_turn_gets_one_correction(self):
+        def evaluate(code, plan, emit):
+            self.editor.data = plan["edits"][0]["new"].encode()
+            self.editor.report = Result("failed", "off by one", True)
+
+        self.editor.evaluate = evaluate
+        summary = reply(answer="Still off by one.")
+        result = self.question(reply(edit()), reply(edit("3")), summary, steps=2)
+        self.assertEqual(result, "Still off by one.")
+        self.assertEqual(self.editor.data, b"3")
+        self.assertEqual(self.proxy.complete.call_count, 3)
 
     def test_question_and_read_only(self):
         with patch("editing.checkout") as checkout:

@@ -71,26 +71,39 @@ The model can read source and Git history. It proposes edits or a unified diff.
 Only Tiny chooses the workflow steps. The model has no shell and cannot
 select a command, a different workspace or a verification policy.
 
-1. prod-code previews all edits against one snapshot and runs analyzer
-   validation. Multiple changes to one file, insertions, ranges, imports,
-   declaration edits, refactorings and file creation, moves and deletion are
-   supported. The command `grab FILE START:END` in a model's read batch returns
-   a handle for a later replacement. Handles expire when the file changes.
+1. prod-code previews all edits against one snapshot. Multiple changes to one
+   file, insertions, ranges, imports, declaration edits, refactorings and file
+   creation, moves and deletion are supported. The command
+   `grab FILE START:END` in a model's read batch returns a handle for a later
+   replacement. Handles expire when the file changes.
 2. Tiny checks paths and fingerprints. prod-code applies the prepared edits
    in the temporary tree and records a checkpoint. Tiny checks the resulting
-   content. When a proposal creates or moves files, diagnostics that depend
-   on their presence can be checked again inside the disposable worktree.
-3. Tiny calls `plan_checks` and `verify_changed` for affected tests. An explicit
-   package directory must contain a changed file. Named packages need a test
-   filter, e.g. `tiny edit --test check_amount 'Fix the discount calculation'`.
-   The filter applies to every selected project. Whole-project runs stay off.
+   content. The analyzers then check the changed files. If they need more than
+   5 seconds, the tests start beside them. An analyzer error rejects the
+   proposal unless the file has the same error at HEAD. Such errors are common
+   in a new checkout, where no packages are installed. The status says if the
+   analyzers gave no verdict before the tests ended.
+3. Tiny calls `plan_checks` and `verify_changed` for affected tests. If your
+   request mentions a test by name, that test runs first and has to pass. An
+   explicit package directory must contain a changed file. If only a whole
+   package or project could run, Tiny needs the name of a test. When your
+   request has none, pass it, e.g.
+   `tiny edit --test check_amount 'Fix the discount calculation'`. Otherwise the
+   proposal can name one. The status says if the name came from the request or
+   the model. It applies to every selected project. If the changed packages have
+   no such test, Tiny looks for it in the packages that use them. Whole-project
+   runs stay off. A command is stopped after 140 seconds, including the time to
+   compile a package in a new checkout.
 4. Changes to existing tests detected by filename or inline test markers receive
-   `unverified`. This heuristic cannot recognize every test. For a failing test,
-   Tiny compares the same selection against a fresh checkout of HEAD. A known
-   failure or inconclusive comparison receives `unverified`. New failures can
-   trigger a corrected proposal in the same conversation, with the original
-   reads and diagnostics. Each proposal describes the entire patch against
-   HEAD. A repeated identical proposal stops the repair loop.
+   `unverified`. This heuristic cannot recognize every test. When a Rust file
+   keeps its test module in another file, Tiny protects that file and the `mod`
+   declaration, and the code below the declaration can change. A named test
+   has to pass. For any other failing test, Tiny compares the same selection
+   against a fresh checkout of HEAD. A known failure or inconclusive comparison
+   receives `unverified`. New failures can trigger a corrected proposal in the
+   same conversation, with the original reads and diagnostics. Each proposal
+   describes the entire patch against HEAD. A repeated identical proposal stops
+   the repair loop.
 
 The host reports paths and test status on stderr. For a single request that
 produces a patch, exit 0 means the selected checks passed, 2 means incomplete
@@ -266,7 +279,8 @@ verification plan. The installed MCP servers remain trusted.
 Each question has six model turns by default. Set `--steps` between 1 and 12.
 The last turn disables calls with `tool_choice=none` while retaining the earlier
 schemas for cache reuse. A one-turn question sends no schemas. With just one turn
-there is no lookup. `--extra-steps N` lets the model claim up to six additional
+there is no lookup. If a proposal fails on the last turn with tools, Tiny adds
+one turn for its correction. `--extra-steps N` lets the model claim up to six additional
 turns once. The default reserve is zero. Use `--trace` to see arguments, remaining
 turns, recent input tokens, cumulative usage, cache hits and elapsed time.
 Token counts come from the proxy and are not an invoice. Per-turn status

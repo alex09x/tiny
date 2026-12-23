@@ -7,13 +7,82 @@
 
 import json
 import unittest
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 from bridge import TinyError
-from edit_checks import summary, verify
-from edit_flow import call, prepared
+from edit_checks import summary, touched_tests, verify
+from edit_flow import call
 from edit_ops import Rejected, proposal
+
+EXTERNAL = b"""use std::fs;
+
+#[cfg(test)]
+#[path = "unit_tests.rs"]
+mod tests;
+
+fn value() -> u32 { 1 }
+"""
+INLINE = b"""
+#[cfg(test)]
+mod inline {
+    #[test]
+    fn one() { assert_eq!(super::value(), 1) }
+}
+"""
+
+
+class ExistingTests(unittest.TestCase):
+    def touched(self, before, after, effect="modify", path="src/value.rs"):
+        tree = Mock()
+        tree.__truediv__ = Mock(return_value=Mock(read_bytes=lambda: after))
+        with patch("edit_checks.Git") as git:
+            git.return_value._output.return_value = before
+            return touched_tests(tree, [{"effect": effect, "path": path}])
+
+    def test_external_module_does_not_cover_the_code_below_it(self):
+        fixed = EXTERNAL.replace(b"{ 1 }", b"{ 2 }")
+        self.assertEqual(self.touched(EXTERNAL, fixed), [])
+        self.assertEqual(self.touched(EXTERNAL + INLINE, fixed + INLINE), [])
+        one_line = b"#[cfg(test)] pub(crate) mod tests;\nfn value() -> u32 { 1 }\n"
+        self.assertEqual(self.touched(one_line, one_line.replace(b"1", b"2")), [])
+        extra = b"#[cfg(test)]\nmod more_tests;\n"
+        self.assertEqual(self.touched(EXTERNAL, extra + fixed), [])
+
+    def test_external_declaration_stays_protected(self):
+        declaration = EXTERNAL[EXTERNAL.index(b"#[cfg") : EXTERNAL.index(b"\nfn")]
+        for new in (
+            b"",
+            b"mod tests;\n",
+            declaration.replace(b"unit_tests", b"other_tests"),
+            declaration.replace(b"mod tests", b"mod checks"),
+            declaration.replace(b"cfg(test)", b"cfg(any())"),
+            b"#[cfg(any())]\n" + declaration,
+            b"#[cfg(any())]\n// Later\n\n" + declaration,
+            b"#[cfg(any())]\nmod off {\n" + declaration + b"}\n",
+            b"/*\n" + declaration + b"*/\n",
+        ):
+            with self.subTest(new=new):
+                after = EXTERNAL.replace(declaration, new)
+                self.assertNotEqual(after, EXTERNAL)
+                self.assertEqual(self.touched(EXTERNAL, after), ["src/value.rs"])
+        for effect in ("delete", "move"):
+            self.assertEqual(self.touched(EXTERNAL, EXTERNAL, effect), ["src/value.rs"])
+
+    def test_inline_tests_stay_protected(self):
+        for before in (INLINE, EXTERNAL + INLINE):
+            for new in (
+                INLINE.replace(b"(), 1", b"(), 2"),
+                INLINE.replace(b"    #[test]", b"    #[ignore]\n    #[test]"),
+                b"",
+            ):
+                self.assertEqual(
+                    self.touched(before, before.replace(INLINE, new)), ["src/value.rs"]
+                )
+
+    def test_file_of_an_external_module_is_a_test_file(self):
+        for name in ("src/tests.rs", "src/unit_tests.rs", "src/tests_sync.rs"):
+            self.assertEqual(self.touched(b"", b"x", path=name), [name])
+        self.assertEqual(self.touched(b"", b"x", path="src/latest.rs"), [])
 
 
 class WorkflowTests(unittest.TestCase):
@@ -64,6 +133,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(report.status, "unverified")
         self.assertFalse(report.retryable)
 
+    def test_run_that_never_reached_the_tests_says_why(self):
+        output = "Mitts Build test\n  rustc 1.97.1 is not supported by demo@1.0\n"
+        row = {"status": "failed", "tests": {"failed": 0}, "output": output}
+        report = summary({"status": "failed", "results": [row]})
+        self.assertIn("rustc 1.97.1 is not supported", report.detail)
+        self.assertEqual((report.status, report.retryable), ("unverified", False))
+
     def test_no_matching_test_is_never_a_pass(self):
         for s in (
             "no_tests",
@@ -93,12 +169,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("TestAmount", report.detail)
         self.assertIn("2 passed", report.detail)
         self.assertTrue(report.retryable)
-        self.assertEqual(
-            summary(
-                {"status": "passed", "results": [ok], "uncertain": ["schema"]}
-            ).status,
-            "unverified",
-        )
+        report = summary({"status": "passed", "results": [ok], "uncertain": ["schema"]})
+        self.assertEqual(report.status, "unverified")
+        self.assertTrue(report.detail.startswith("incomplete coverage: schema"))
+
+    def test_first_line_has_the_reason_for_the_status(self):
+        late = {"status": "timed_out", "project": "."}
+        refused = {"status": "not_started", "project": ".", "reason": "disk is full"}
+        for row, reason in ((late, "timed_out"), (refused, "not_started")):
+            report = summary({"results": [row], "uncertain": ["schema"]})
+            self.assertIn(reason, report.detail.splitlines()[0])
+            self.assertIn("incomplete coverage: schema", report.detail)
+        self.assertIn("disk is full", report.detail)
 
     def test_plan_precedes_execution_and_keeps_filter(self):
         changes = [{"effect": "modify", "path": "src/lib.rs"}]
@@ -138,6 +220,17 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(verify(None, changes).status, "unverified")
                 self.assertEqual(rpc.call_count, 1)
 
+    def test_refused_call_keeps_the_reason_of_prod_code(self):
+        code = Mock(root="/work/tree", names={"code_workflow"})
+        text = "Call in /work/tree timed out after 150s\n\nPlease report prod-code bugs"
+        code.request.return_value = {
+            "isError": True,
+            "content": [{"type": "text", "text": text}],
+        }
+        reason = r"^verify_changed: Call in \. timed out after 150s$"
+        with self.assertRaisesRegex(TinyError, reason):
+            call(code, "verify_changed", {})
+
     def test_truncated_preview_never_authorizes_writing(self):
         code = Mock()
         code.names = {"code_workflow"}
@@ -151,32 +244,3 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(TinyError):
             call(code, "preview", {})
         self.assertNotIn("apply", code.request.call_args.args[1]["arguments"])
-
-    def test_only_complete_change_sets_may_wait_for_disk(self):
-        code = Mock()
-        code.root = Path.cwd()
-        issue = {"severity": "error", "code": "reportMissingImports"}
-        v = {
-            "accepted": False,
-            "analyzer_errors": 1,
-            "reports": [{"file": "a.py", "items": [issue]}],
-        }
-        draft = {
-            "files": [{}],
-            "changes": [{"path": "a.py", "effect": "modify"}],
-            "validation": v,
-        }
-        with (
-            patch("edit_flow.call", return_value=draft),
-            patch.object(Path, "is_file", return_value=True),
-        ):
-            with self.assertRaises(Rejected):
-                prepared(code, {})
-            draft["changes"].append({"path": "b.py", "effect": "create"})
-            self.assertEqual(prepared(code, {})["recheck"], ["a.py"])
-            issue["code"] = "unresolved_dependency"
-            draft["changes"][1]["path"] = "new.module"
-            self.assertEqual(prepared(code, {})["recheck"], ["a.py"])
-            v["analyzer_errors"] = 2
-            with self.assertRaises(Rejected):
-                prepared(code, {})

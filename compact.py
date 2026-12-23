@@ -214,6 +214,7 @@ class Runs:
         self.groups = {}
         self.operations = Counter()
         self.errors = 0
+        self.extended = False
 
     def packet(self, messages):
         packet = [dict(m) for m in messages]
@@ -246,6 +247,10 @@ class Runs:
                 else:
                     self.operations["propose"] += 1
                     result = propose(call["function"]["arguments"], emit)
+                    if propose.open and turn == work.steps - 1 and not self.extended:
+                        # The next turn has no tools, so allow one for the correction.
+                        self.extended = True
+                        work.steps += 1
                 messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": result}
                 )
