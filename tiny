@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bench
 import compact
+import pulls
 from agent import DEFAULT_MODEL, GUIDES, Proxy, schema, supported, system_prompt
 from bridge import TOOLS, Server, TinyError, clean, preview
 from conversation import converse
@@ -129,6 +130,7 @@ def parser():
     options(cli)
     commands = cli.add_subparsers(dest="command")
     bench.configure(commands)
+    pulls.configure(commands)
     demo = commands.add_parser(
         "run", help="execute quoted Tiny lookups directly, without a model"
     )
@@ -215,6 +217,9 @@ def main():
         return
     root = project(args.repo)
     print(f"Tiny · {clean(str(root))}", file=sys.stderr)
+    if args.command == "pr":
+        print(pulls.dispatch(root, args))
+        return
     if args.command == "sessions":
         from datetime import datetime, timezone
 

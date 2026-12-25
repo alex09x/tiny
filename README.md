@@ -8,8 +8,11 @@ Each command starts in the nearest Git checkout and closes its servers when it e
 
 ## Try it
 
-Put a symlink to the executable `tiny` on your PATH. Use Python 3.10 or newer on
-macOS or Linux. Both MCP commands must already be installed. Use a trusted checkout.
+Use Python 3.10 or newer on macOS or Linux. Put a symlink to `tiny` on your
+PATH. Install `prod-code` and `kyb` for the MCP servers and run `tiny doctor`
+from a trusted Git checkout. Model requests use a local CLIProxyAPI endpoint
+on port 8317. See [What leaves the machine](#what-leaves-the-machine) before
+sending source code.
 
 ```sh
 tiny doctor
@@ -137,8 +140,31 @@ The model cannot request a commit or push through its tools.
 Use `--push` only when you want the resulting patch sent automatically.
 It requires an authenticated GitHub CLI, matching fetch and push URLs for
 `origin`, and a base commit at the tip of a remote branch. Tiny checks the
-published commit ID. If delivery fails, the local branch remains. Tiny
-does not open a pull request or merge the change.
+published commit ID. If delivery fails, the local branch remains.
+
+## GitHub pull requests
+
+Use the branch printed by `--push` and the base you want to target.
+After reviewing the diff and the checks on GitHub, copy the full head SHA
+from `pr status` into the merge command. Replace the example branch, PR
+number and commit ID below with your own.
+
+```sh
+tiny pr create OWNER/REPO tiny/0123456789abcdef --base main --title "Fix rounding"
+tiny pr status OWNER/REPO 42
+tiny pr merge OWNER/REPO 42 --base main --head FULL_COMMIT_SHA
+```
+
+These commands use the GitHub CLI. They run outside the model loop.
+Tiny checks that both branches belong to the same repository, the local
+Tiny branch matches the head you reviewed, and its parent is still the
+current base. GitHub must report a clean merge. The merge request includes
+the head SHA so a later push to the PR branch stops it.
+
+Pending or unsuccessful checks block merging. If your project has no CI,
+you can explicitly pass `--allow-no-checks`. It only applies when GitHub
+reports no checks. Tiny leaves the branches in place and your local
+checkout unchanged.
 
 ## Conversations
 
