@@ -9,7 +9,7 @@ Choose separate calls. Start with an identifier or concept. From the results tak
 - callers — Find functions calling a specific function.
 - callees — List outgoing calls and their locations.
 - slice — Read a definition and its dependencies. Pair variable and line for backward data flow.
-- workflow — Fetch a definition and its callers together. Accepts only a symbol.
+- workflow — Read a symbol, its calls, possible tests and matching lines together. Supply a file to narrow the lookup and an optional literal focus phrase. No tests run. Verify text matches before treating them as calls.
 - implementations — List concrete implementations.
 - supertypes — Follow the type hierarchy upward.
 - type_at — Resolve a type at a path, line and column.

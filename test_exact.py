@@ -70,9 +70,20 @@ class ExactTest(unittest.TestCase):
             action = args.pop("action")
             name, params = tool_input(Path.cwd(), group, action, args)
             self.assertEqual(name, op)
-            self.assertNotIn("steps", params)
+            if op != "code_workflow":
+                self.assertNotIn("steps", params)
             self.assertNotIn("apply", params)
-        self.assertEqual(params["include"], ["body", "callers"])
+        self.assertEqual(
+            {s["tool"] for s in params["steps"]},
+            {
+                "read",
+                "plan_checks",
+                "code_search",
+                "code_grep",
+                "code_callers",
+                "code_callees",
+            },
+        )
         for field in ("apply", "steps", "verify", "workspace"):
             with self.assertRaises(TinyError):
                 tool_input(Path.cwd(), "code", "workflow", {"symbol": "W", field: "x"})

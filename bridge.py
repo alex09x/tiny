@@ -35,7 +35,7 @@ TOOLS = {
         "type_at": ("path line character", ""),
         "structural_search": ("path pattern", ""),
         "slice": ("symbol", "path variable line"),
-        "workflow": ("symbol", ""),
+        "workflow": ("symbol", "path focus"),
         "search": ("query", "path"),
         "files": ("query", "path"),
         "text": ("query", "path"),
@@ -159,7 +159,11 @@ def tool_input(root, group, action, args):
         return "code_search", dict(data, files=True, limit=5)
     if group == "code" and action == "workflow":
         # No caller-supplied steps, previews, verification, or writes.
-        data.update(include=["body", "callers"], max_bytes=4096, timeout_ms=3500)
+        from investigation import plan
+
+        if "path" in data and not (root / data["path"]).is_file():
+            raise TinyError("Choose a source file for trace")
+        return "code_workflow", plan(data)
     if group == "code" and action == "slice":
         from discovery import manual_slice
 
@@ -237,6 +241,10 @@ class Server(Transport):
 
             return grab(self, args)
         name, params = tool_input(self.root, self.group, action, args)
+        if name == "code_workflow":
+            from investigation import trace
+
+            return trace(self, params)
         if self.quick and name in ("code_references", "code_definition"):
             params["budget_ms"] = 1600
         if name == "code_symbols" and self.quick:

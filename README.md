@@ -316,8 +316,20 @@ turn times, and initial read counts separately from model-requested lookups.
 Run `tiny tools` to inspect the prompt and schemas for `run` and `propose`.
 Run `tiny run 'help code'` for additional navigation commands. Try
 `tiny run 'slice WorkingSet.handle' 'callees WorkingSet.handle'` inside Tiny.
-`trace NAME` uses a fixed read-only prod-code workflow for a definition
-and its callers. The model cannot supply workflow steps.
+Ask "Who calls this function, what does it call, and which tests cover it?"
+Tiny can use `trace NAME [FILE [PHRASE]]` to investigate in one model turn.
+For example, in Tiny itself try `tiny run 'trace verify_patch editing.py'`.
+When a bug involves an event or a setting, a literal phrase after the file
+narrows the text matches. For example, `trace Reader.open src/io.py "read-error"`
+looks for uses of that event alongside the method.
+
+Tiny builds a read-only prod-code workflow. It retrieves source, direct
+callers and callees, a test plan and possible test locations. It labels
+text matches separately. A test plan describes what could run. The lookup
+does not run tests. If the analyzer is still indexing, Tiny can read a
+nearby excerpt at one matching location and marks incomplete results.
+An ambiguous name may need a file or a qualified name. The model cannot
+supply workflow steps.
 
 The model sends one string with newline-separated Tiny commands. For
 example, from the Tiny checkout you can try the same parser without a
