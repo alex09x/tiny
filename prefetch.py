@@ -6,7 +6,6 @@
 """One bounded prod-code read batch for names the user actually supplied."""
 
 import re
-from contextlib import suppress
 from pathlib import PurePosixPath
 
 from bridge import TinyError
@@ -114,15 +113,30 @@ def collect(servers, question, stats=None):
     if not targets:
         return "", 0
     code.start()
-    # A read by name alone waits for the analyzer to index a new checkout. A path from
-    # the search index counts as given, so a test that the user names is shown.
-    with suppress(TinyError):
-        for target in targets:
-            if "path" not in target and (match := declared(code, target["symbol"])):
+    # An example can contain column names and settings that look like code.
+    # A missing or ambiguous declaration is not a reason to start an analyzer.
+    # Keep direct reads available on servers without a declaration index.
+    selected = []
+    for target in targets:
+        if "path" not in target:
+            try:
+                match = declared(code, target["symbol"])
+            except TinyError:
+                pass
+            else:
+                if (
+                    match is None
+                    or match.path not in tracked
+                    or not source(match.path, explicit=True)
+                ):
+                    continue
                 target["path"] = match.path
+        selected.append(target)
+    if not selected:
+        return "", 0
     steps = [
         {"id": f"r{i}", "tool": "read", "args": obj, "on_error": "continue"}
-        for i, obj in enumerate(targets)
+        for i, obj in enumerate(selected)
     ]
     plan = {
         "steps": steps,

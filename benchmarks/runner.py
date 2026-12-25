@@ -96,8 +96,12 @@ def diagnostics(log):
         r"^  Tests · (passed|failed|unverified)(?: · (.*))?$", log, re.MULTILINE
     )
     state, detail = rows[-1] if rows else (None, "")
+    excerpt = re.search(
+        r"^  Initial context · prod-code · ([\d,]+) chars$", log, re.MULTILINE
+    )
     info = {
         "internal": state,
+        "initial_chars": int(excerpt[1].replace(",", "")) if excerpt else 0,
         "operation_times": buckets,
         "verification_requests": buckets.get("verify_changed", {}).get("calls", 0),
     }

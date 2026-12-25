@@ -250,6 +250,27 @@ class SourceReads(unittest.TestCase):
         (plan,) = self.asked("code_workflow")
         self.assertEqual(plan["steps"][0]["args"], {"symbol": "scan::walk"})
 
+    def test_negative_index_match_does_not_launch_speculative_reads(self):
+        self.cold("lib/entry.rs:8")
+        clients = {"code": self.server, "git": self.git}
+        text, _ = collect(
+            clients, "The columns body_mass_g and bill_depth_mm are numeric"
+        )
+        self.assertEqual(text, "")
+        self.assertEqual(self.asked("code_workflow"), [])
+        self.assertEqual(len(self.asked("code_search")), 2)
+
+    def test_only_resolved_names_enter_the_read_plan(self):
+        self.cold("lib/entry.rs:8")
+        clients = {"code": self.server, "git": self.git}
+        text, _ = collect(clients, "How does scan::walk handle user_name?")
+        self.assertIn("fn walk", text)
+        (plan,) = self.asked("code_workflow")
+        self.assertEqual(
+            [s["args"] for s in plan["steps"]],
+            [{"symbol": "scan::walk", "path": "lib/entry.rs"}],
+        )
+
     def test_small_follow_up_stays_useful_after_soft_budget(self):
         w = WorkingSet(4, budget=480)
 

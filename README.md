@@ -300,6 +300,8 @@ source in the first request. This also applies to benchmarks and resumed chats.
 Tiny looks for names in your request. One read-only `code_workflow` batch
 asks prod-code for up to four tracked files or identifiers such as `Job::build`.
 When you name both a file and a symbol, Tiny asks for the definition first.
+For a name alone, Tiny skips speculative reads when the declaration index
+finds no unique match. The model can still ask for a lookup explicitly.
 Explicit paths can include test files. The first message includes up to
 8,400 characters of numbered excerpts.
 The same path works for a shell script, an HTML template or a source module.

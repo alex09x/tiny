@@ -80,7 +80,17 @@ def git(path, *args, data=None):
 
 def commit(path, message):
     git(path, "add", "-f", ".")
-    git(path, "commit", "-qm", message)
+    # Large snapshots can trigger a detached repack that races teardown.
+    git(
+        path,
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "gc.auto=0",
+        "commit",
+        "-qm",
+        message,
+    )
 
 
 def checkout(path, task, repo):

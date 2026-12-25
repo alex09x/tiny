@@ -210,6 +210,12 @@ class FrozenPack(unittest.TestCase):
         )
         self.assertIn(str(root), warn.call_args.args[0])
 
+    def test_initial_excerpt_size_without_source(self):
+        info = diagnostics("  Initial context · prod-code · 1,927 chars\nhidden source")
+        self.assertEqual(info["initial_chars"], 1927)
+        self.assertNotIn("hidden source", str(info))
+        self.assertEqual(diagnostics("")["initial_chars"], 0)
+
     def test_turn_accounting_covers_repair(self):
         text = "  2 model turns · 1 run calls · 3 operations\nTokens · in 1,010 · out 4 · total 1,014\n  cached reads 800 · writes 10\n"
         totals = usage(text * 2)
