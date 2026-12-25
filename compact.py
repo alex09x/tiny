@@ -42,6 +42,7 @@ FIXED = {
     "slice": ("code", "slice", "symbol path?"),
     "flow": ("code", "slice", "symbol variable line path?"),
     "trace": ("code", "workflow", "symbol path? focus?"),
+    "locate": ("code", "locate", "symbol path? focus?"),
     "def": ("code", "definition", "symbol path?"),
     "sig": ("code", "definition", "symbol path?"),
     "at": ("code", "location", "path line character"),
@@ -73,7 +74,7 @@ HELP = {
     "code": (
         "def NAME [FILE] for exact definitions, sig for signatures. "
         "refs, callers, callees, impls, parents and slice take NAME [FILE]. "
-        "slice includes direct dependencies. trace NAME [FILE] [PHRASE] returns body, calls, likely tests and literal matches. "
+        "slice includes direct dependencies. locate NAME [FILE [PHRASE]] returns source, likely tests and text matches. trace adds callers and callees. "
         "flow NAME VARIABLE LINE [FILE] for backward data flow. "
         "type FILE LINE COLUMN. ast PATH 'PATTERN' uses structural syntax matching."
     ),

@@ -36,6 +36,7 @@ TOOLS = {
         "structural_search": ("path pattern", ""),
         "slice": ("symbol", "path variable line"),
         "workflow": ("symbol", "path focus"),
+        "locate": ("symbol", "path focus"),
         "search": ("query", "path"),
         "files": ("query", "path"),
         "text": ("query", "path"),
@@ -157,13 +158,13 @@ def tool_input(root, group, action, args):
         return "code_definition", data
     if group == "code" and action == "files":
         return "code_search", dict(data, files=True, limit=5)
-    if group == "code" and action == "workflow":
+    if group == "code" and action in ("workflow", "locate"):
         # No caller-supplied steps, previews, verification, or writes.
         from investigation import plan
 
         if "path" in data and not (root / data["path"]).is_file():
-            raise TinyError("Choose a source file for trace")
-        return "code_workflow", plan(data)
+            raise TinyError("Choose a source file for the lookup")
+        return "code_workflow", plan(data, calls=action == "workflow")
     if group == "code" and action == "slice":
         from discovery import manual_slice
 

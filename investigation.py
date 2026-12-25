@@ -31,7 +31,7 @@ LOCATION = re.compile(r"^\s*(?:•\s*)?([\w.:<>$-]+)\s+(.+?):(\d+(?::\d+)?)\b")
 BUDGET = 4800
 
 
-def plan(data):
+def plan(data, *, calls=True):
     name = data["symbol"]
     path = data.get("path")
     if not NAME.fullmatch(name) or len(name) > 180:
@@ -82,8 +82,9 @@ def plan(data):
     add("body", "read", **target)
     if not path:
         checks({"$ref": "body#/path"})
-    for edge in ("callers", "callees"):
-        add(edge, "code_" + edge, **target, depth=1, max_candidates=1)
+    if calls:
+        for edge in ("callers", "callees"):
+            add(edge, "code_" + edge, **target, depth=1, max_candidates=1)
     return {
         "steps": steps,
         "outputs": [s["id"] for s in steps],
@@ -141,7 +142,7 @@ def nearby(code, path, name, hits, locations):
     return "Nearby source (check extent):\n" + clip(snippet, 2440)
 
 
-def render(code, params, report, tracked):
+def render(code, params, report, tracked, *, calls=True):
     root = code.root
 
     @lru_cache(maxsize=128)
@@ -234,7 +235,8 @@ def render(code, params, report, tracked):
         return "\n".join(v for _, _, v in ordered[:3])
 
     sections = [head]
-    for key, title in (("callers", "Callers"), ("callees", "Calls")):
+    edges = (("callers", "Callers"), ("callees", "Calls")) if calls else ()
+    for key, title in edges:
         evidence = []
         raw = text(key)
         for line in raw.splitlines():
@@ -287,4 +289,4 @@ def trace(code, params):
     result = reply.get("structuredContent")
     if reply.get("isError") or not isinstance(result, dict) or not result.get("steps"):
         raise TinyError("Workflow unavailable. Try a narrower definition or file.")
-    return render(code, body, result, tracked)
+    return render(code, body, result, tracked, calls="callers" in params["outputs"])

@@ -340,6 +340,10 @@ turn times, and initial read counts separately from model-requested lookups.
 Run `tiny tools` to inspect the prompt and schemas for `run` and `propose`.
 Run `tiny run 'help code'` for additional navigation commands. Try
 `tiny run 'slice WorkingSet.handle' 'callees WorkingSet.handle'` inside Tiny.
+For a local fix, Tiny can use `locate NAME [FILE [PHRASE]]` to get the
+source, test plan and matching lines in one request. It skips the call
+graph, which can take a while to build on a fresh checkout.
+
 Ask "Who calls this function, what does it call, and which tests cover it?"
 Tiny can use `trace NAME [FILE [PHRASE]]` to investigate in one model turn.
 For example, in Tiny itself try `tiny run 'trace verify_patch editing.py'`.

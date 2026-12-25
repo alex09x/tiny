@@ -49,6 +49,31 @@ class Investigation(unittest.TestCase):
         self.assertEqual(group, "code")
         return self.code.call(args.pop("action"), args)
 
+    def test_locate_uses_one_workflow_without_a_call_graph(self):
+        output = self.lookup(
+            ok(
+                "body", path="src/core.py", start_line=20, text="def add(x): return x+2"
+            ),
+            ok("plan", checks=[{"tests": ["tests/test_core.py"]}]),
+            ok("uses", text="  • src/app.py:9:7 — settings.get('default value')"),
+            command="locate add src/core.py 'default value'",
+        )
+        self.code.request.assert_called_once()
+        request = self.code.request.call_args.args[1]
+        self.assertEqual(request["name"], "code_workflow")
+        self.assertEqual(
+            [s["tool"] for s in request["arguments"]["steps"]],
+            ["grep", "plan_checks", "code_grep", "code_grep", "code_search", "read"],
+        )
+        for part in (
+            "20 def add",
+            "Test plan (not run): tests/test_core.py",
+            "default value",
+        ):
+            self.assertIn(part, output)
+        self.assertNotIn("Callers", output)
+        self.assertNotIn("incomplete", output)
+
     def test_bundle_in_one_roundtrip(self):
         output = self.lookup(
             ok(
