@@ -6,6 +6,7 @@
 """New analyzer errors of an applied patch, found while its tests run."""
 
 import json
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextlib import contextmanager
@@ -13,6 +14,7 @@ from contextlib import contextmanager
 from bridge import TinyError
 from edit_ops import Rejected
 from history import Git
+from timing import event
 
 # Most analyzers answer sooner. A new Rust index can take minutes, so it has to be ready
 # when the tests are.
@@ -82,11 +84,18 @@ def analysis(code, changes):
     pool = ThreadPoolExecutor(max_workers=1)
     job = pool.submit(added, code.lane(1), changes)
 
+    count = 0
+
     def check():
+        nonlocal count
+        count += 1
+        started = time.monotonic()
         try:
             problems = job.result(GRACE)
         except (TimeoutError, TinyError, ValueError, KeyError, TypeError):
             return False
+        finally:
+            event("analyzer_wait", started, attempt=count, ok=job.done())
         if problems:
             raise Rejected("Analyzer errors: " + "; ".join(problems)[:1200])
         return True

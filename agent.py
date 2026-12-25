@@ -341,7 +341,7 @@ def ask(
                 raise TinyError(
                     "The model returned tool calls despite the final answer request"
                 )
-            if len(calls) > 4:
+            if len(calls) > grouped.LIMIT:
                 raise TinyError("Too many calls in one turn")
             messages.append(
                 {

@@ -6,6 +6,7 @@
 """Run a local regression suite with fixed short answers. Never save its conversations."""
 
 import json
+import random
 import re
 import sys
 import time
@@ -26,6 +27,10 @@ def configure(commands):
         "--list", action="store_true", help="show questions without model requests"
     )
     cli.add_argument("--case", action="append", default=[], help="case ID, repeatable")
+    cli.add_argument(
+        "--sample", type=int, help="pick N distinct cases before model runs"
+    )
+    cli.add_argument("--seed", type=int, help="repeat a sample (default 0)")
     cli.add_argument(
         "--model", action="append", default=[], help="compare pinned models"
     )
@@ -53,6 +58,19 @@ def configure(commands):
     cli.add_argument(
         "--json", action="store_true", help="include replies and per-case numbers"
     )
+
+
+def sample(cases, count, seed=None, *, key):
+    """Choose once, independently of input order, model and repeat count."""
+    if count is None:
+        if seed is not None:
+            raise TinyError("Use --seed with --sample")
+        return cases
+    if not 1 <= count <= len(cases):
+        raise TinyError(f"Choose a sample of 1 to {len(cases)} cases")
+    if len({key(c) for c in cases}) != len(cases):
+        raise TinyError("Duplicate case ID")
+    return random.Random(seed or 0).sample(sorted(cases, key=key), count)
 
 
 def suite(root):
@@ -153,6 +171,12 @@ def run(root, servers, args):
         if unknown:
             raise TinyError("Unknown case. See tiny bench --list")
         cases = [row for row in cases if row[0] in args.case]
+    cases = sample(
+        cases,
+        getattr(args, "sample", None),
+        getattr(args, "seed", None),
+        key=lambda c: c[0],
+    )
     if args.list:
         for key, q, _, _ in cases:
             print(f"{key:12} {q}")

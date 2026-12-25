@@ -19,11 +19,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agent import DEFAULT_MODEL, supported
+from bench import sample
 from bridge import TinyError, executable
 from timing import BUCKETS
 
 from . import HOME, ROOT, cases, checkout, digest, git
 from .grade import error, grade
+from .timeline import interrupted, timeline
 
 
 def usage(log):
@@ -120,6 +122,7 @@ def diagnostics(log):
         info["internal_reason"] = next(
             (label for text, label in reasons.items() if text in detail), "unknown"
         )
+    info.update(timeline(log))
     return info
 
 
@@ -151,12 +154,14 @@ def candidate(task, root, model, steps):
     log = proc.stderr.decode(errors="replace")
     measurements = usage(log)
     measurements["exit"] = proc.returncode
+    measurements.update(diagnostics(log))
+    if proc.returncode and "tokens" not in measurements:
+        measurements.update(interrupted(measurements.get("timeline", [])))
     if "turns" in measurements:
         measurements["extra_turns"] = max(0, measurements["turns"] - steps)
-    measurements.update(diagnostics(log))
     if proc.returncode and not proc.stdout:
         reason = re.search(
-            r"HTTP [45]\d\d|MCP timeout|No edits proposed|Analyzer errors|No such project path|Expected JSON with edits|preview:|Incomplete model response",
+            r"HTTP [45]\d\d|MCP timeout|No edits proposed|Analyzer errors|No such project path|Expected JSON with edits|preview:|Incomplete model response|Too many calls in one turn",
             log,
         )
         measurements["stop"] = reason[0] if reason else "CLI error"
@@ -213,6 +218,7 @@ def trial(task, repo, model, steps, attempt, replay):
                         "Expected JSON with edits",
                         "preview:",
                         "Incomplete model response",
+                        "Too many calls in one turn",
                     }:
                         return row | {
                             "status": "fail",
@@ -266,9 +272,16 @@ def export(tasks, repo, target, info):
 def run(args):
     from .report import compare, finish
 
-    tasks = cases(args.suite, args.case)
+    tasks = sample(
+        cases(args.suite, args.case),
+        getattr(args, "sample", None),
+        getattr(args, "seed", None),
+        key=lambda c: c["id"],
+    )
     steps = args.steps or (8 if args.suite == "bugs" else 6)
     info = contract(tasks, steps, args.repeat)
+    if getattr(args, "sample", None) is not None:
+        info["seed"] = args.seed or 0
     if args.list:
         for task in tasks:
             print(f"{task['id']:4} {task['group']:10} {task['question']}")

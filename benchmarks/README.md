@@ -21,8 +21,14 @@ List questions without making requests. Case IDs are stable. Repeat a noisy case
 ```sh
 tiny bench --suite v1 --list
 tiny bench --suite v1 --case Q04 --repeat 3
+tiny bench --suite v1 --sample 10 --seed 20261224 --json
 tiny bench --suite smoke --model claude-sonnet-5-6 --model claude-opus-5-6
 ```
+
+Sampling sorts the available case IDs, then draws without replacement.
+Every model and repeat gets the same IDs. The seed defaults to zero.
+Keep the JSON contract with the run. It records the exact order so you can
+check that both sides of a comparison used the same questions.
 
 ## What gets measured
 
@@ -37,6 +43,21 @@ For live candidates, `operation_times` groups Git and MCP calls by operation. Ea
 Each live result records `verification_requests` (calls to prod-code's affected-test runner) and `extra_turns` beyond the configured budget. Tiny may grant one repair turn after a failed proposal. The historical bug prompts instruct the model to avoid running tests. Tiny can still run project tests automatically on the host, including filters proposed by the model. Include these checks and the actual turn count when comparing against another harness. The independent grader runs separately.
 
 The runner asks prod-code to remove the temporary checkout's node copies after every trial, including failed attempts. This cleanup is outside the measured time. If cleanup cannot be confirmed, stderr shows the exact checkout to retry.
+
+### Reading a live run
+
+In the JSON results, `timeline` records each model request's start and end
+in milliseconds from the start of the question, input (`inp`), cached input
+(`cache`), output (`out`) and total tokens. A missing count means the provider
+did not report it. `tools_ms` measures elapsed time for that turn's tool batch.
+The independent grader runs outside the question timer.
+
+`spans` lists individual operations by start and end, including calls that
+overlap. Step zero covers the initial lookup. The `via` field identifies
+workflow calls and distinguishes literal searches from the fallback for
+unavailable references. `analyzer_wait` measures how long Tiny blocked while
+`code_validate_edits` ran. Adding these durations would count time twice.
+The transport's `ok` flag describes the RPC, not whether a test passed.
 
 ## Fixtures and isolation
 

@@ -5,6 +5,7 @@
 
 """Wall time of a question. Parallel reads count once."""
 
+import json
 import os
 import sys
 import time
@@ -45,15 +46,29 @@ def operation(method, params):
     return name if name in READS else "other"
 
 
-def trace_time(name, started):
+def event(kind, started, *, ended=None, **fields):
+    if os.environ.get("TINY_BENCH_TIMINGS") == "1":
+        row = {
+            "kind": kind,
+            "start": started,
+            "end": time.monotonic() if ended is None else ended,
+            **fields,
+        }
+        sys.stderr.write("Tiny event " + json.dumps(row, separators=(",", ":")) + "\n")
+
+
+def trace_time(name, started, **fields):
     if os.environ.get("TINY_BENCH_TIMINGS") == "1" and name in BUCKETS:
-        elapsed = round((time.monotonic() - started) * 1000)
+        end = time.monotonic()
+        elapsed = round((end - started) * 1000)
         sys.stderr.write(f"Tiny timing · {name} · {elapsed} ms\n")
+        event(name, started, ended=end, **fields)
 
 
 class Timings:
     def __init__(self):
         self.started = time.monotonic()
+        event("start", self.started, ended=self.started)
         self.prefetch = 0.0
         self.model = 0.0
         self.tools = 0.0
@@ -61,16 +76,35 @@ class Timings:
 
     def request(self, proxy, packet, final):
         then = time.monotonic()
+        response = None
         try:
-            return proxy.complete(packet, final=final)
+            response = proxy.complete(packet, final=final)
+            return response
         finally:
-            duration = time.monotonic() - then
+            end = time.monotonic()
+            duration = end - then
             self.model += duration
             self.turns.append({"model_ms": round(duration * 1000), "tools_ms": 0})
+            if os.environ.get("TINY_BENCH_TIMINGS") == "1":
+                usage = (response or {}).get("usage") or {}
+                event(
+                    "model",
+                    then,
+                    ended=end,
+                    step=len(self.turns),
+                    ok=response is not None,
+                    inp=usage.get("prompt_tokens"),
+                    out=usage.get("completion_tokens"),
+                    cache=(usage.get("prompt_tokens_details") or {}).get(
+                        "cached_tokens"
+                    ),
+                    total=usage.get("total_tokens"),
+                )
 
     def update(self, start, stats):
         elapsed = time.monotonic() - start
         self.tools += elapsed
+        event("tools", start, ended=start + elapsed, step=len(self.turns))
         self.turns[-1]["tools_ms"] = round(elapsed * 1000)
         if stats is not None:
             stats.update(self.export())

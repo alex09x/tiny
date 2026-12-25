@@ -58,8 +58,10 @@ class Transport:
 
     def request(self, method, params, timeout=45):
         start = time.monotonic()
+        result = None
         try:
-            return self._request(method, params, timeout)
+            result = self._request(method, params, timeout)
+            return result
         except BaseException as exc:
             self.disconnect()
             if isinstance(exc, (OSError, ValueError, KeyError, TypeError)):
@@ -67,7 +69,17 @@ class Transport:
             raise
         finally:
             if os.environ.get("TINY_BENCH_TIMINGS") == "1":
-                trace_time(operation(method, params), start)
+                name = operation(method, params)
+                args = params.get("arguments", {})
+                via = "workflow" if params.get("name") == "code_workflow" else "direct"
+                if name == "code_grep":
+                    via = "literal" if args.get("fixed_strings") else "references"
+                trace_time(
+                    name,
+                    start,
+                    via=via,
+                    ok=isinstance(result, dict) and not result.get("isError", False),
+                )
 
     def write(self, packet):
         data = json.dumps({"jsonrpc": "2.0", **packet}).encode() + b"\n"

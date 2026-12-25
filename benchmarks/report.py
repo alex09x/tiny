@@ -74,7 +74,7 @@ def aggregate(rows):
             if all(name in r for r in rows)
             else None
         )
-    if data["input"]:
+    if data["input"] and data["cached"] is not None:
         data["cache_pct"] = round(100 * data["cached"] / data["input"], 1)
     if data["seconds"] is not None:
         data["median_seconds"] = round(statistics.median(r["seconds"] for r in rows), 3)
