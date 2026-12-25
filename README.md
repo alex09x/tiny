@@ -66,8 +66,11 @@ cargo install --locked --path native
 
 Keep `tiny-prod-code` and `prod-code` on PATH outside the project you want
 to edit. Tiny starts the plugin directly and reads its capabilities. The
-plugin uses `prod-code status --json` to select a worker and calls the
-Rust library shared with the prod-code CLI. That library is packaged as
+plugin takes its default worker from `prod-code status --json`. It uses the
+workers listed by `prod-code cluster --json` when a file needs a different
+language engine. An explicit single-worker pin stays in force. If the list
+is unavailable or inconsistent, the plugin stays on the default worker.
+It calls the Rust library shared with the prod-code CLI. That library is packaged as
 `prod-code-mcp` in v0.7.4. No MCP server or JSON-RPC is involved in code
 operations. The plugin and its engine version are pinned together. Updating
 the CLI alone does not update the engine. The KYB Journal still uses MCP.
