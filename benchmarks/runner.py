@@ -101,8 +101,19 @@ def diagnostics(log):
         "operation_times": buckets,
         "verification_requests": buckets.get("verify_changed", {}).get("calls", 0),
     }
+    visible = re.findall(r"^  Visible checks · (\d+) test files$", log, re.MULTILINE)
+    if visible:
+        info["visible_checks"] = len(visible)
+        info["visible_files"] = int(visible[-1])
+        count = re.search(r"\((\d+) passed\)", detail or "")
+        if count:
+            info["visible_passed"] = int(count[1])
     if state == "unverified":
         reasons = {
+            "Visible test runner exit": "visible_runner_error",
+            "Isolated benchmark worker failed": "visible_worker_error",
+            "No confirmed passes": "no_confirmed_tests",
+            "Failure on HEAD": "baseline_failure",
             "Package-wide tests require": "package_filter_required",
             "Existing test changed": "existing_test_changed",
             "No affected tests": "no_affected_tests",
@@ -128,6 +139,10 @@ def diagnostics(log):
 
 def candidate(task, root, model, steps):
     command = "ask" if "expected" in task else "edit"
+    env = {**os.environ, "TINY_BENCH_TIMINGS": "1"}
+    env.pop("TINY_VERIFIED_CASE", None)
+    if task.get("verified"):
+        env["TINY_VERIFIED_CASE"] = json.dumps(task["verified"])
     proc = subprocess.run(
         [
             sys.executable,
@@ -146,7 +161,7 @@ def candidate(task, root, model, steps):
             task["question"],
         ],
         capture_output=True,
-        env={**os.environ, "TINY_BENCH_TIMINGS": "1"},
+        env=env,
         stdin=subprocess.DEVNULL,
         timeout=1200,
         check=False,
@@ -164,7 +179,9 @@ def candidate(task, root, model, steps):
             r"HTTP [45]\d\d|MCP timeout|No edits proposed|Analyzer errors|No such project path|Expected JSON with edits|preview:|Incomplete model response|Too many calls in one turn",
             log,
         )
-        measurements["stop"] = reason[0] if reason else "CLI error"
+        from .failure import explain
+
+        measurements.update(explain(log, measurements, reason))
     return proc.stdout, measurements
 
 

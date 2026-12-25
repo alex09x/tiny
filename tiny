@@ -219,6 +219,28 @@ def main():
         from delivery import validate_options
 
         validate_options(args, project(args.repo))
+    if args.command == "bench" and args.suite == "verified":
+        env = Path.home() / ".local/share/tiny/verified-env"
+        if (env / "bin/python").is_file() and Path(
+            sys.prefix
+        ).resolve() != env.resolve():
+            python = str(env / "bin/python")
+            os.execv(
+                python, [python, "-IB", str(Path(__file__).resolve()), *sys.argv[1:]]
+            )
+        from benchmarks.verified.suite import run
+
+        try:
+            run(args)
+        except ImportError as exc:
+            raise TinyError(
+                "Install Verified benchmark dependencies. See benchmarks/README.md."
+            ) from exc
+        return
+    if args.command == "bench" and (
+        args.round or args.history or args.dataset or args.worker
+    ):
+        raise TinyError("These options require --suite verified")
     if args.command == "bench" and args.suite:
         from benchmarks.runner import run
 

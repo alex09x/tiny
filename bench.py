@@ -37,10 +37,14 @@ def configure(commands):
     cli.add_argument("--steps", type=int, choices=range(1, 13))
     cli.add_argument(
         "--suite",
-        choices=("smoke", "v1", "bugs"),
+        choices=("smoke", "v1", "bugs", "verified"),
         help="run a frozen benchmark instead of the current checkout",
     )
     cli.add_argument("--repeat", type=int, choices=range(1, 11), default=1)
+    cli.add_argument("--round", help="reuse a saved Verified round")
+    cli.add_argument("--history", action="store_true", help="show Verified coverage")
+    cli.add_argument("--dataset", type=Path, help="pinned Verified.parquet")
+    cli.add_argument("--worker", help="prod-code worker with Docker for Verified")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--compare", type=Path, metavar="BASELINE.json")
     mode.add_argument(

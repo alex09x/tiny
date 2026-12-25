@@ -30,7 +30,11 @@ READS = frozenset(
         "code_validate_edits",
     ]
 )
-BUCKETS = WORKFLOW | READS | {"git", "git_worktree", "mcp_start", "workflow", "other"}
+BUCKETS = (
+    WORKFLOW
+    | READS
+    | {"git", "git_worktree", "mcp_start", "workflow", "other", "visible_tests"}
+)
 
 
 def operation(method, params):

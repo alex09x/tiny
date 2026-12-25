@@ -504,6 +504,10 @@ turn loop. `--live` shows progress and arguments and is automatic on a terminal.
 
 ## Benchmarks
 
+`tiny bench --suite verified` runs a fresh selection of ten SWE-bench
+Verified tasks and saves the results. `--history` reports distinct task
+coverage. See the [setup and replay instructions](benchmarks/README.md#rotating-swe-bench-verified-rounds).
+
 For the frozen [Tiny Bench v1](benchmarks/README.md) suite, run
 `tiny bench --suite smoke` for seven tasks or `tiny bench --suite v1 --json > baseline.json`
 for all 25 local cases. Run `tiny bench --suite v1 --compare baseline.json`

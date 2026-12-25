@@ -176,6 +176,7 @@ class Proposals:
     def __init__(self, root, *, test_name=None, question="", index=None):
         self.root = root
         self.index = index
+        self.benchmark_check = None
         self.unsupported = index.unsupported if isinstance(index, Server) else set()
         self.handles = {}
         self.summary = ""
@@ -264,17 +265,28 @@ class Proposals:
         paths = written["touched"]
         with analysis(code, changes) as analyzed:
             analyzed(wait=False)
-            report = verify_patch(
-                self.root,
-                self.base,
-                code,
-                changes,
-                self.test_name,
-                emit,
-                self.question,
-                self.suggested,
-                index=self.index,
-            )
+            if self.benchmark_check:
+                if touched_tests(code.root, changes):
+                    report = Result("unverified", "Existing test changed")
+                else:
+                    report = self.benchmark_check(
+                        code,
+                        changes,
+                        diff(code.root, written),
+                        self.test_name or self.suggested,
+                    )
+            else:
+                report = verify_patch(
+                    self.root,
+                    self.base,
+                    code,
+                    changes,
+                    self.test_name,
+                    emit,
+                    self.question,
+                    self.suggested,
+                    index=self.index,
+                )
             if not analyzed():
                 report = replace(
                     report, detail=report.detail + " · no analyzer verdict"

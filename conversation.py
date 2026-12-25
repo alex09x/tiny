@@ -5,6 +5,7 @@
 
 """The CLI uses one conversation path. Only the host grants access to checks."""
 
+import os
 import sys
 
 from agent import Proxy, ask, supported
@@ -26,7 +27,12 @@ def converse(args, root, servers):
     session = Session(
         root, resume=args.resume, latest=args.latest, save=not args.no_save
     )
-    proxy = Proxy(args.model)
+    if pipe and args.no_save and os.getenv("TINY_VERIFIED_CASE"):
+        from benchmarks.verified.checks import VerifiedProxy
+
+        proxy = VerifiedProxy(args.model)
+    else:
+        proxy = Proxy(args.model)
 
     def emit(s):
         print(clean(s), file=sys.stderr)
@@ -81,6 +87,10 @@ def turn(args, root, servers, session, proxy, question, emit):
         editor = Proposals(
             root, test_name=args.test, question=question, index=servers.get("code")
         )
+        if pipe and args.no_save and os.getenv("TINY_VERIFIED_CASE"):
+            from benchmarks.verified.checks import visible
+
+            editor.benchmark_check = visible
     skills = None
     if (
         editor

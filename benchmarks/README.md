@@ -30,6 +30,62 @@ Every model and repeat gets the same IDs. The seed defaults to zero.
 Keep the JSON contract with the run. It records the exact order so you can
 check that both sides of a comparison used the same questions.
 
+## Rotating SWE-bench Verified rounds
+
+The optional Verified suite draws ten unused tasks by default. It picks
+one per repository before taking a second, giving repositories with fewer
+previous selections priority. Each pass gets a seeded shuffle. The last
+round may be shorter. Once all 500 tasks have been used, sampling stops.
+
+Install the benchmark dependencies in a separate environment. Keep the
+dataset and the round history outside the checkout.
+
+```sh
+envdir="$HOME/.local/share/tiny/verified-env"
+uv venv --python 3.12 "$envdir"
+uv pip install --python "$envdir/bin/python" duckdb==2.0.1 swebench==5.0.2
+mkdir -p "$HOME/.local/state/tiny/verified"
+```
+
+Put the test split of [SWE-bench Verified](https://huggingface.co/datasets/SWE-bench/SWE-bench_Verified/tree/78f471bf655a3137b2e8a75af1501690ec009ec3)
+in that state directory as `Verified.parquet`, or use `--dataset PATH`.
+Tiny checks its SHA-256 against the digest in `verified/rounds.py` before
+using any evaluation script. Allow access to GitHub for source archives
+and a Linux x86-64 prod-code worker with Docker and room for the images.
+Set the worker name in the state directory's `worker` file or pass
+`--worker NAME`. Each new image can take several gigabytes.
+
+```sh
+tiny bench --suite verified --history
+tiny bench --suite verified --list
+tiny bench --suite verified --worker NAME
+tiny bench --suite verified --round 0001 --worker NAME
+```
+
+`--list` previews the next selection without reserving it. A live run or
+export saves a manifest before the first request, under
+`~/.local/state/tiny/verified/rounds/ROUND/`. Every model and repeat in that
+run sees the same snapshots and prompts. Each run gets its own timestamped
+directory with patches, per-attempt metrics and grading results. An interrupted
+run keeps its selection. Use `--round` to revisit it. For other harnesses,
+use `--export NEW_DIR` to prepare the workspaces and return one
+`INSTANCE_ID.diff` per task with `--round ROUND --replay DIR`.
+
+By default Tiny uses Opus 5.6 Medium, twelve turns and two concurrent
+attempts. During a proposal, the benchmark uses the native test plan and
+test names from the checkout to select up to three visible Python test files.
+It runs them inside the task's container with networking disabled. When
+visible tests fail, the same selection runs on the unmodified checkout.
+The model has no access to the hidden test patch or the reference fix.
+
+After the answer, a separate container runs the benchmark evaluation on the
+base and another runs it on the candidate. A strict pass requires every
+`FAIL_TO_PASS` and `PASS_TO_PASS` test. The report records baseline failures,
+possible truncated parameter IDs and newly failing tests separately.
+Missing tools, network restrictions and unmatched IDs can affect the score.
+Use identical rounds for a speed comparison. New rounds measure coverage
+and performance on fresh tasks.
+
 ## What gets measured
 
 The runner exercises the installed checkout's actual `tiny edit` and `tiny ask` commands with a fresh Git checkout for every attempt. Each trial pins one local proxy route, with six turns for v1 or eight for bugs. A repair shares the same turn budget. The runner rotates model order between tasks and repetitions. Set `--steps` explicitly to study another budget. Use the same prod-code node, proxy configuration and load when comparing latency. Cache hits and model outputs can vary.
