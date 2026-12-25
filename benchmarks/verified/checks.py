@@ -85,6 +85,34 @@ def logs(result):
     return gzip.decompress(base64.b64decode(result["log"])).decode(errors="replace")
 
 
+def named_files(root, tests, selector):
+    """Resolve a path or test declaration. Never use a substring of the selector."""
+    selected = selector.strip().partition("[")[0]
+    prefix = selected.partition(":")[0].removeprefix("./")
+    if prefix in tests:
+        return [prefix]
+    if prefix.endswith(".py"):
+        return [s for s in tests if s.endswith("/" + prefix)]
+    word = re.split(r"::|\.", selected)[-1]
+    if not word.isidentifier():
+        return []
+    modules = [s for s in tests if Path(s).stem == word]
+    if modules:
+        return modules
+    marker = re.compile(
+        rb"^[ \t]*(?:async\s+def|def|class)\s+"
+        + re.escape(word.encode())
+        + rb"\s*[(\[:]",
+        re.MULTILINE,
+    )
+    matches = []
+    for path in tests:
+        with (root / path).open("rb") as f:
+            if marker.search(f.read(512000)):
+                matches.append(path)
+    return matches
+
+
 def choose(root, changes, plan, filter_name):
     """Use only the current checkout, the user's request and the native test plan."""
     available = set(git(root, "ls-files", "-z").decode().strip("\0").split("\0"))
@@ -93,7 +121,10 @@ def choose(root, changes, plan, filter_name):
         return (
             s in available
             and re.fullmatch(r"\w[\w/.-]*\.py", s)
-            and (Path(s).name.startswith("test") or Path(s).stem.endswith("_test"))
+            and (
+                Path(s).name.startswith(("test", "unittest_"))
+                or Path(s).stem.endswith("_test")
+            )
             and (root / s).resolve() == root / s
             and (root / s).is_file()
         )
@@ -106,15 +137,8 @@ def choose(root, changes, plan, filter_name):
             if name in tests:
                 selected.append(name)
     if filter_name:
-        word = re.split(r"\W+", filter_name)[-1]
-        if word and word.isidentifier():
-            named = [
-                s
-                for s in tests
-                if Path(s).stem == word
-                or word.encode() in (root / s).read_bytes()[:512000]
-            ]
-            selected = named + selected
+        named = named_files(root, tests, filter_name)
+        selected = named[:1] + selected + named[1:]
     if not selected:
         stems = {Path(c["path"]).stem.strip("_") for c in changes}
         selected = [
@@ -127,28 +151,67 @@ def choose(root, changes, plan, filter_name):
     return list(dict.fromkeys(selected))[:3]
 
 
+def missing_module(text):
+    match = re.search(
+        r"ModuleNotFoundError: No module named ['\"]([A-Za-z_][\w.]{0,110})['\"]", text
+    )
+    return match[1] if match else None
+
+
+def failures(text):
+    # pytest summary lines and the verbose bin/test format used by SymPy.
+    names = set(re.findall(r"^FAILED ([^\n]+?)(?: - |$)", text, re.MULTILINE))
+    detailed = set(
+        re.findall(r"^_+\s+([\w./-]+\.py:test_\w+)\s+_+$", text, re.MULTILINE)
+    )
+    short = set(re.findall(r"^(test_\w+)\s+[FE]\s*$", text, re.MULTILINE))
+    return names | detailed | (short - {key.split(":")[-1] for key in detailed})
+
+
 def verdict(result, files):
     detail = "visible tests " + ", ".join(files)
+    text = logs(result)
+    if result["rc"] and (module := missing_module(text)):
+        before = result.get("baseline")
+        if (
+            before
+            and before["rc"] == 0
+            and re.search(r"\b[1-9]\d* passed\b", logs(before))
+        ):
+            return Result(
+                "failed",
+                f"New import failure: {module}. Use dependencies available in this checkout.",
+                True,
+            )
+        return Result(
+            "unverified", f"Missing module: {module}. Cannot verify visible tests."
+        )
     if result["rc"] not in (0, 1):
         return Result("unverified", f"Visible test runner exit {result['rc']}")
-    text = logs(result)
     counts = re.findall(r"\b(\d+) passed\b", text)
     if result["rc"] == 0 and counts and int(counts[-1]) > 0:
         return Result("passed", f"{detail} ({counts[-1]} passed)")
     if result["rc"] == 1 and "baseline" in result:
         old = result["baseline"]
 
-        def failures(log):
-            return set(re.findall(r"^FAILED ([^\n]+?)(?: - |$)", log, re.MULTILINE))
-
         if old["rc"] in (0, 1):
-            new = failures(text) - failures(logs(old))
+            current, previous = failures(text), failures(logs(old))
+            # A truncated summary may retain only the bare SymPy function.
+            # Do not classify a change in log detail as a new failure.
+            short = {name.split(":")[-1] for name in previous if ".py:test_" in name}
+            new = {
+                test
+                for test in current - previous - short
+                if ".py:test_" not in test or test.split(":")[-1] not in previous
+            }
             if new:
                 return Result(
                     "failed",
                     "Visible tests newly failed: " + " ".join(sorted(new)[:3])[:320],
                     True,
                 )
+            if old["rc"] == 1 and current and current == previous:
+                return Result("unverified", "Same failing tests on HEAD. " + detail)
             if old["rc"] == 1:
                 return Result(
                     "unverified",

@@ -102,6 +102,10 @@ class FrozenPack(unittest.TestCase):
             ("Existing test changed: private/path", "existing_test_changed"),
             ("No affected tests. private/path", "no_affected_tests"),
             ("Same failing tests on HEAD. private/path", "baseline_failure"),
+            (
+                "Missing module: example_pkg. Cannot verify visible tests.",
+                "missing_module",
+            ),
             ("worker message with private/path", "unknown"),
             ("pkg rust timed_out (0 passed, 0 failed)", "timed_out"),
             ("pkg rust no_tests_matched (0 passed, 0 failed)", "no_tests_matched"),

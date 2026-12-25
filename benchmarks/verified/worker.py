@@ -139,6 +139,6 @@ if __name__ == "__main__":
         result = {**manage(task), "sha": hashlib.sha256(diff).hexdigest()}
     else:
         result = run(task, diff)
-    if task.get("files") and result["rc"] == 1:
+    if task.get("files") and result["rc"] in (1, 2, 4):
         result["baseline"] = run(task, b"")
     Path("result.json").write_text(json.dumps(result))

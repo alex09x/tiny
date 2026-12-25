@@ -68,7 +68,12 @@ tiny bench --suite verified --round 0001 --worker NAME
 export saves a manifest before the first request, under
 `~/.local/state/tiny/verified/rounds/ROUND/`. Every model and repeat in that
 run sees the same snapshots and prompts. Each run gets its own timestamped
-directory with patches, per-attempt metrics and grading results. An interrupted
+directory with patches, per-attempt metrics and grading results. Open
+`review.json` to see which tasks passed visible tests but missed the bug,
+which introduced failures, and which could not be graded. It lists the
+slowest operation per model and how many attempts reported each metric.
+Concurrent operations overlap, so their durations do not add up to elapsed time.
+An interrupted
 run keeps its selection. Use `--round` to revisit it. For other harnesses,
 use `--export NEW_DIR` to prepare the workspaces and return one
 `INSTANCE_ID.diff` per task with `--round ROUND --replay DIR`.

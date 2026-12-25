@@ -114,6 +114,7 @@ def diagnostics(log):
             info["visible_passed"] = int(count[1])
     if state == "unverified":
         reasons = {
+            "Missing module:": "missing_module",
             "Visible test runner exit": "visible_runner_error",
             "Isolated benchmark worker failed": "visible_worker_error",
             "No confirmed passes": "no_confirmed_tests",

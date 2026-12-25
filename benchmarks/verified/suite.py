@@ -24,8 +24,9 @@ from benchmarks import HOME, commit, git
 from benchmarks.runner import candidate, drop_copy
 from bridge import TinyError
 
-from .checks import execute, logs
+from .checks import execute, logs, missing_module
 from .history import show, summarize
+from .review import review
 from .rounds import DIGEST, STATE, reserve, save
 
 SUFFIX = "\n\nImplement this fix in the supplied repository. Modify production code only, keep tests unchanged. Do not use the network, browse for solutions, commit, push, or delegate. An external grader will check your patch. Keep your final response short."
@@ -77,6 +78,10 @@ def grade(task, patch, node):
         raise TinyError("No complete test report from image")
     body = log.split(intro, 1)[1].split(end, 1)[0]
     parsed = PARSER_REGISTRY[task["log_parser"]](body, None)
+    targets = set(task["FAIL_TO_PASS"] + task["PASS_TO_PASS"])
+    if not targets.intersection(parsed) and (module := missing_module(body)):
+        stage = "Candidate" if patch else "Baseline"
+        raise TinyError(stage + " grade missing module: " + module)
     if not parsed:
         raise TinyError("No tests found in grade")
     result = measure(task, parsed)
@@ -222,9 +227,9 @@ def run_one(item, *, steps, node, folder, details, replay):
             save(dest.with_suffix(".json"), {**row, "status": "grading"})
             then = time.monotonic()
             base = grade(task, b"", node)
+            row["baseline"] = base
             result = grade(task, output, node)
             row.update(
-                baseline=base,
                 grade=result,
                 status=verdict(base, result),
                 grade_seconds=round(time.monotonic() - then, 3),
@@ -361,6 +366,8 @@ def run(args):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         report["results"] = list(pool.map(work, jobs))
+    report["review"] = review(report["results"])
+    save(folder / "review.json", report["review"])
     save(folder / "run.json", report)
     print(json.dumps(report) if args.json else str(folder / "run.json"))
     states = {row["status"] for row in report["results"]}
