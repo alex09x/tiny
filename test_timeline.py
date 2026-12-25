@@ -53,6 +53,37 @@ class Timeline(unittest.TestCase):
                 entry("tools", 53, 55, step=1),
                 entry("model", 55, 56, step=2),
                 entry("code_validate_edits", 53, 55.5, secret="redacted"),
+                entry(
+                    "workflow_step",
+                    53,
+                    55.4,
+                    tool="code_callers",
+                    duration_ms=804,
+                    ordinal=1,
+                    group=2,
+                    ok=False,
+                    query="secret",
+                ),
+                entry(
+                    "workflow_step",
+                    53,
+                    55.5,
+                    tool="private",
+                    duration_ms=1000,
+                    ordinal=2,
+                    group=2,
+                    ok=True,
+                ),
+                entry(
+                    "workflow_step",
+                    53,
+                    55.6,
+                    tool="read",
+                    duration_ms=-44,
+                    ordinal=3,
+                    group=2,
+                    ok=True,
+                ),
                 entry("private", 56, 57),
                 "Tiny event broken",
             ]
@@ -65,6 +96,11 @@ class Timeline(unittest.TestCase):
         self.assertNotIn("inp", second)
         self.assertEqual([x["step"] for x in data["spans"]], [0, 1, 1])
         self.assertEqual(data["spans"][-1]["end_ms"], 5500)
+        (child,) = data["workflow_steps"]
+        self.assertEqual(
+            (child["step"], child["kind"], child["duration_ms"]),
+            (1, "code_callers", 804),
+        )
         self.assertNotIn("private", str(data))
         self.assertNotIn("secret", str(data))
 

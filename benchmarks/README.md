@@ -122,6 +122,12 @@ unavailable references. `analyzer_wait` measures how long Tiny blocked while
 `code_validate_edits` ran. Adding these durations would count time twice.
 The transport's `ok` flag describes the RPC, not whether a test passed.
 
+For native workflows that report progress, `workflow_steps` gives each
+operation's `duration_ms` as measured by the plugin. Use `group` to separate
+concurrent calls and `ordinal` for the order within one call. `received_ms`
+records when Tiny saw the update. These times are already part of the
+workflow total. An absent entry means no timing was reported.
+
 ## Fixtures and isolation
 
 - R01–R12 require a single return-expression repair. Tests exercise 91 boundary conditions.

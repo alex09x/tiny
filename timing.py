@@ -11,6 +11,17 @@ import sys
 import time
 
 # Benchmark-only counters. No paths, arguments, model text or command output.
+STEP_TOOLS = frozenset(
+    (
+        "code_search",
+        "code_grep",
+        "code_callers",
+        "code_callees",
+        "grep",
+        "read",
+        "plan_checks",
+    )
+)
 WORKFLOW = frozenset(
     ["apply", "plan_checks", "preview", "read", "rollback", "verify_changed"]
 )

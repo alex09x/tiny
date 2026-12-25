@@ -22,11 +22,15 @@ def measured(rows, key):
     }
 
 
-def longest_operation(rows):
+def longest_operation(rows, field="spans"):
     slow = None
     for row in rows:
-        for op in row.get("metrics", {}).get("spans", []):
-            ms = op["end_ms"] - op["start_ms"]
+        for op in row.get("metrics", {}).get(field, []):
+            ms = (
+                op["duration_ms"]
+                if field == "workflow_steps"
+                else op["end_ms"] - op["start_ms"]
+            )
             if slow is None or ms > slow["duration_ms"]:
                 slow = {
                     "instance_id": row["instance_id"],
@@ -66,6 +70,7 @@ def review(results):
             "visible_failed": visible_failed,
             "inconclusive_or_no_patch": blocked,
             "longest_operation": longest_operation(rows),
+            "longest_workflow_step": longest_operation(rows, "workflow_steps"),
             **{
                 key: measured(rows, key)
                 for key in (

@@ -6,15 +6,17 @@
 
 """The native code plugin owns operation deadlines. Only a lost pipe ends a wait here."""
 
+import itertools
 import json
 import os
 import select
 import sys
 import time
 
-from timing import operation
+from timing import STEP_TOOLS, event, operation
 
 MAX_FRAME = 4_000_000
+_groups = itertools.count(1)
 
 
 def receive(channel):
@@ -59,6 +61,7 @@ def invoke(channel, params):
         data = data[n:]
     label = operation("", params)
     start = time.monotonic()
+    group = next(_groups) if os.environ.get("TINY_BENCH_TIMINGS") == "1" else None
     done = 0
     while True:
         row = receive(channel)
@@ -84,6 +87,18 @@ def invoke(channel, params):
                 raise ValueError("Unexpected native step")
             done += 1
             status = "ok" if row.get("status") == "ok" else "incomplete"
+            if group and row["step"] in STEP_TOOLS:
+                # A plugin duration is exact, a receipt time includes pipe latency.
+                # Anchor all children to this request even if the model advances.
+                event(
+                    "workflow_step",
+                    start,
+                    group=group,
+                    tool=row["step"],
+                    ordinal=done,
+                    duration_ms=row["ms"],
+                    ok=status == "ok",
+                )
             print(
                 f"  {label} · {done}/{len(steps)} {row['step']} · {status} · {int(row['ms'])} ms",
                 file=sys.stderr,

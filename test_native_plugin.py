@@ -9,12 +9,16 @@
 import contextlib
 import io
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from benchmarks.timeline import timeline
 from bridge import Server, TinyError
+from timing import event
 
 
 class Plugin(unittest.TestCase):
@@ -84,6 +88,60 @@ class Plugin(unittest.TestCase):
             )
         self.assertIn("waiting", log.getvalue())
         self.assertIn("1/1 read", log.getvalue())
+
+    def test_workflow_reports_steps_separately_from_total_and_no_arguments(self):
+        log = io.StringIO()
+        query = {
+            "name": "code_workflow",
+            "arguments": {
+                "steps": [
+                    {"tool": "code_search", "args": {"query": "private"}},
+                    {"tool": "read"},
+                ]
+            },
+        }
+        frames = [
+            {
+                "event": "step",
+                "id": 1,
+                "done": 1,
+                "total": 2,
+                "step": "code_search",
+                "status": "ok",
+                "ms": 11,
+            },
+            {
+                "event": "step",
+                "id": 1,
+                "done": 2,
+                "total": 2,
+                "step": "read",
+                "status": "error",
+                "ms": 35,
+            },
+        ]
+        with (
+            self.pipe(self.hello, *frames, self.done),
+            patch.dict(os.environ, TINY_BENCH_TIMINGS="1"),
+            contextlib.redirect_stderr(log),
+        ):
+            event("start", time.monotonic())
+            event("model", time.monotonic(), step=1)
+            self.client.connect("/trusted/tiny-prod-code", [], {})
+            self.client.request("invoke", query)
+        metrics = timeline(log.getvalue())
+        self.assertEqual(sum(s["kind"] == "workflow" for s in metrics["spans"]), 1)
+        self.assertNotIn("private", str(metrics))
+        a, b = metrics["workflow_steps"]
+        self.assertEqual(a["group"], b["group"])
+        self.assertEqual(
+            (a["kind"], a["ordinal"], a["duration_ms"], a["ok"]),
+            ("code_search", 1, 11, True),
+        )
+        self.assertEqual(
+            (b["step"], b["kind"], b["ordinal"], b["duration_ms"], b["ok"]),
+            (1, "read", 2, 35, False),
+        )
 
     def test_no_retry_of_uncertain_write(self):
         with self.pipe(self.hello, {**self.done, "id": 17}) as start:

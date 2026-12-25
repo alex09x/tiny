@@ -9,9 +9,9 @@
 import json
 import math
 
-from timing import BUCKETS
+from timing import BUCKETS, STEP_TOOLS
 
-KINDS = BUCKETS | {"analyzer_wait", "start", "model", "tools"}
+KINDS = BUCKETS | {"analyzer_wait", "start", "model", "tools", "workflow_step"}
 VIA = {"workflow", "direct", "literal", "references"}
 COUNTS = ("step", "inp", "out", "cache", "total", "attempt")
 
@@ -28,6 +28,20 @@ def events(log):
             if not (0 <= a <= b <= 1e12 and math.isfinite(b)):
                 continue
             item = {"kind": row["kind"], "start": a, "end": b}
+            if row["kind"] == "workflow_step":
+                if row.get("tool") not in STEP_TOOLS:
+                    continue
+                fields = ("group", "ordinal", "duration_ms")
+                if not all(
+                    type(row.get(k)) is int and 0 <= row[k] <= 10**12 for k in fields
+                ):
+                    continue
+                if type(row.get("ok")) is not bool:
+                    continue
+                yield dict(
+                    item, tool=row["tool"], ok=row["ok"], **{k: row[k] for k in fields}
+                )
+                continue
             for field in COUNTS:
                 if type(row.get(field)) is int and row[field] >= 0:
                     item[field] = row[field]
@@ -48,6 +62,7 @@ def timeline(log):
         return {}
     rows = []
     spans = []
+    children = []
     for item in ordered:
         kind = item.pop("kind")
         start = round(1000 * (item.pop("start") - origin))
@@ -63,6 +78,17 @@ def timeline(log):
             ):
                 item["out"] = item["total"] - item["inp"]
             rows.append(dict(item, start_ms=start, end_ms=end, tools_ms=0))
+        elif kind == "workflow_step":
+            tool = item.pop("tool")
+            children.append(
+                dict(
+                    item,
+                    kind=tool,
+                    step=len(rows),
+                    request_start_ms=start,
+                    received_ms=end,
+                )
+            )
         elif kind == "tools":
             if rows and item.get("step") == rows[-1].get("step"):
                 rows[-1].update(
@@ -72,7 +98,10 @@ def timeline(log):
             spans.append(
                 dict(item, kind=kind, step=len(rows), start_ms=start, end_ms=end)
             )
-    return {"timeline": rows, "spans": spans}
+    metrics = {"timeline": rows, "spans": spans}
+    if children:
+        metrics["workflow_steps"] = children
+    return metrics
 
 
 def interrupted(rows):

@@ -63,6 +63,9 @@ class Feedback(unittest.TestCase):
                     "spans": [
                         {"kind": "read", "step": 1, "start_ms": 100, "end_ms": 5600}
                     ],
+                    "workflow_steps": [
+                        {"kind": "code_search", "step": 1, "duration_ms": 3900}
+                    ],
                 },
                 "grade": {"missing_fixes": ["one"]},
             },
@@ -77,6 +80,8 @@ class Feedback(unittest.TestCase):
         self.assertEqual(report["a"]["visible_passed_but_bug_tests_failed"], ["miss"])
         self.assertEqual(report["a"]["inconclusive_or_no_patch"], ["broken"])
         self.assertEqual(report["a"]["longest_operation"]["duration_ms"], 5500)
+        self.assertEqual(report["a"]["longest_workflow_step"]["duration_ms"], 3900)
+        self.assertIsNone(report["b"]["longest_workflow_step"])
         self.assertEqual(report["a"]["tokens"]["reported"], 1)
         self.assertEqual(report["b"]["tokens"]["sum"], 50)
         self.assertIsNone(report["b"]["initial_seconds"]["sum"])
