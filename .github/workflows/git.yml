@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - name: Git worktrees, PR checks and recovery
         run: |
-          python3 -B -m unittest -v test_git_cli test_delivery test_pulls test_pr_ci \
+          python3 -B -m unittest -v test_git_cli test_delivery test_pulls test_pr_ci test_skills \
             test_exact.ExactTest.test_one_cli_protocol_and_shared_read_policy \
             test_unified.Unified.test_question_and_read_only \
             test_unified.Unified.test_repair_keeps_reads_and_draft_and_skips_redundant_summary

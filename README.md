@@ -1,6 +1,6 @@
 # Tiny
 
-Tiny answers questions and drafts patches in a Git project. Start a chat with
+Tiny answers questions, fixes bugs and follows GitHub pull requests through CI. Start a chat with
 `tiny` or use `tiny "request"`. The model can read with `run` and suggest a
 change with `propose`. Tiny uses prod-code for code navigation, edits and tests,
 Git for history, KYB Journal for local sessions and KYB for project knowledge.
@@ -121,11 +121,29 @@ original branch stays unchanged. The conversation remembers the answer, paths
 and status. Later requests start from the checkout and do not automatically
 stack saved patches.
 
-## Commit a verified patch
+## From a question to a pull request
 
-By default, Tiny leaves you a patch. For a single request you can ask it to
-commit on a new local branch. Add `--push OWNER/REPO` to publish that branch
-to GitHub. Supply the message and destination on the command line.
+Try "Why does pagination drop the last page?" followed by "Fix it."
+In a GitHub checkout the model can commit the verified fix on a new branch,
+push it, open a PR and watch CI. It can read a failed job's log and try up
+to two repairs on that branch. Say "leave the PR open" or "just draft a
+patch" to limit the task. For an enforced read-only session use `--read-only`.
+
+The model chooses commands from the [Git](tools/git.md) and [GitHub](tools/gh.md)
+skills. Tiny checks each command and runs Git and the GitHub CLI without a shell.
+The first push needs your permission in the terminal. Choose `once` for this
+request, `always` for this checkout, origin and base branch, or `no` to stop
+locally. This permission covers merging. Without a terminal Tiny needs a saved
+grant. The remote base must still match the local starting commit.
+
+To merge, Tiny checks the PR and CI, then fast-forwards the remote base to the
+verified commit. A protected branch may reject the push. Your local branch
+stays where it was. Each new request starts a new task.
+
+### Optional commands for scripts
+
+For a fixed commit message use `--commit`. Add `--push OWNER/REPO` to publish
+the branch to GitHub.
 
 ```sh
 tiny --commit "Count the partial page" "Fix page_count in pages.py."
@@ -135,7 +153,6 @@ tiny --commit "Fix rounding" --push OWNER/REPO "Round partial pages up."
 Each example starts a new request. Tiny commits only when the selected tests
 pass and the base and touched paths still match. It creates a fresh
 `tiny/<id>` branch and leaves your current branch, files and index in place.
-The model cannot request a commit or push through its tools.
 
 Use `--push` only when you want the resulting patch sent automatically.
 It requires an authenticated GitHub CLI, matching fetch and push URLs for
@@ -175,8 +192,9 @@ tiny pr merge OWNER/REPO 42 --base main --head FULL_COMMIT_SHA
 These commands use the GitHub CLI. They run outside the model loop.
 Tiny checks that both branches belong to the same repository, the local
 Tiny branch matches the head you reviewed, and its parent is still the
-current base. GitHub must report a clean merge. The merge request includes
-the head SHA so a later push to the PR branch stops it.
+current base. GitHub must report a clean merge. Public repositories use a
+fast-forward. The manual merge command for private repositories submits
+the reviewed head SHA to GitHub.
 
 Pending or unsuccessful checks block merging. If your project has no CI,
 you can explicitly pass `--allow-no-checks`. It only applies when GitHub
@@ -376,7 +394,8 @@ for documented decisions. Direct CLI queries select the source explicitly.
 Tiny restricts each tool group to its declared operations.
 The model can request declarative edits and patches. The host chooses the
 verification plan. The installed MCP servers remain trusted.
-Each question has six model turns by default. Set `--steps` between 1 and 12.
+Chat with a GitHub origin allows 14 turns per question by default. Other
+requests get six. Set `--steps` between 1 and 14 to override the default.
 The last turn disables calls with `tool_choice=none` while retaining the earlier
 schemas for cache reuse. A one-turn question sends no schemas. With just one turn
 there is no lookup. If a proposal fails on the last turn with tools, Tiny adds

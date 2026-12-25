@@ -172,14 +172,26 @@ def repair(root, slug, number, pr, log, model, emit, deadline, failed_ids):
     return sha
 
 
-def follow(root, slug, number, expected, base, attempts, landing, timeout, model, emit):
+def follow(
+    root,
+    slug,
+    number,
+    expected,
+    base,
+    attempts,
+    landing,
+    timeout,
+    model,
+    emit,
+    *,
+    previous=None,
+):
     if not 1 <= timeout <= 86400:
         raise TinyError("Choose a CI wait limit between 1 and 86400 seconds")
     deadline = time.monotonic() + timeout
     original = None
     seen = set()
     last = None
-    previous = None
     while True:
         pr, states, jobs = snapshot(root, slug, number)
         if time.monotonic() >= deadline:

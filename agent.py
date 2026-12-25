@@ -235,10 +235,12 @@ def ask(
     if steps > 1 and "code" in servers and "git" in servers:
         question = prefetch.seed(servers, question, emit, stats)
         clock.prefetch = time.monotonic() - clock.started
+    skills = getattr(propose, "skills", None)
     messages = [
         {
             "role": "system",
             "content": system_prompt(writable=propose is not None)
+            + (skills.guide() if skills else "")
             + (
                 " The user requested a patch. Use propose before summarizing, unless you need clarification."
                 if patch_output
@@ -255,11 +257,6 @@ def ask(
     proxy.catalog = [schema("run", notes=proxy.notes)]
     if propose is not None:
         proxy.catalog.append(schema("propose"))
-
-    def dispatch(clients, call, log):
-        if call["function"].get("name") == "tools":
-            return grouped.guide(call, proxy.notes)
-        return invoke(clients, call, log)
 
     start = clock.started
     tokens = cached = last_input = turn = 0
@@ -365,7 +362,7 @@ def ask(
                 turn,
                 emit,
                 trace or live,
-                dispatch,
+                grouped.dispatcher(invoke, proxy.notes),
                 writer,
                 propose=propose,
             )
@@ -376,6 +373,8 @@ def ask(
                     operation_counts=dict(runs.operations),
                     rejected=runs.errors,
                 )
+            if skills and skills.slug:
+                continue
             if not (propose and propose.closed and propose.data and not propose.error):
                 continue
             if not patch_output and not (

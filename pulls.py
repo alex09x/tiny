@@ -218,7 +218,7 @@ def check_branch(root, slug, pr, expected, base):
         raise TinyError("The local branch or remote base has changed")
 
 
-def merge(root, slug, number, expected, base, allow_missing):
+def ready(root, slug, number, expected, base, allow_missing):
     pr, states = inspect_pr(root, slug, number)
     check_branch(root, slug, pr, expected, base)
     if not states and not allow_missing:
@@ -231,6 +231,15 @@ def merge(root, slug, number, expected, base, allow_missing):
         raise TinyError(
             "GitHub has not confirmed a clean merge. Check reviews and conflicts."
         )
+    return pr
+
+
+def merge(root, slug, number, expected, base, allow_missing):
+    pr = ready(root, slug, number, expected, base, allow_missing)
+    if pr["base"]["repo"].get("private") is False:
+        from repo_skills import integrate
+
+        return integrate(root, slug, pr)
     result = api(
         root,
         slug,

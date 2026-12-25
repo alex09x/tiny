@@ -10,7 +10,7 @@ import sys
 from agent import Proxy, ask, supported
 from bridge import TinyError, clean
 from editing import Proposals
-from history import JournalWriter
+from history import Git, JournalWriter
 from sessions import Session
 
 
@@ -79,6 +79,17 @@ def turn(args, root, servers, session, proxy, question, emit):
     editor = None
     if writable:
         editor = Proposals(root, test_name=args.test, question=question)
+    skills = None
+    if (
+        editor
+        and not pipe
+        and not getattr(args, "commit", None)
+        and isinstance(servers.get("git"), Git)
+    ):
+        from repo_skills import Skills
+
+        servers = dict(servers)
+        skills = Skills(root, servers, editor, emit)
     writer = JournalWriter(
         root, "off" if args.no_save or args.read_only or pipe else args.journal
     )
@@ -90,7 +101,12 @@ def turn(args, root, servers, session, proxy, question, emit):
             servers,
             proxy,
             question,
-            args.steps,
+            14
+            if skills
+            and skills.slug
+            and args.steps == 6
+            and not getattr(args, "explicit_steps", False)
+            else args.steps,
             emit,
             history=history,
             extra=args.extra_steps,
@@ -102,7 +118,11 @@ def turn(args, root, servers, session, proxy, question, emit):
             patch_output=pipe,
         )
     finally:
+        if skills:
+            skills.close()
         note = editor.output(emit, save=not args.no_save, pipe=pipe) if editor else ""
+        if skills and skills.receipts:
+            note += "\n" + "\n".join(skills.receipts)
         if (note or pipe) and sys.stderr.isatty() and sys.stdout.isatty():
             print("\a", end="", file=sys.stderr, flush=True)
     if pipe:

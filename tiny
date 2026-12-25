@@ -116,7 +116,7 @@ def options(cli, child=False):
         default=default(os.getenv("TINY_MODEL")),
         help=f"pin a model (default {DEFAULT_MODEL})",
     )
-    cli.add_argument("--steps", type=int, choices=range(1, 13), default=default(6))
+    cli.add_argument("--steps", type=int, choices=range(1, 15), default=default(6))
     cli.add_argument(
         "--extra-steps",
         type=int,
@@ -157,7 +157,7 @@ def parser():
     commands.add_parser("sessions", help="list local conversations for this checkout")
     guides = commands.add_parser("tools", help="print the instructions the model sees")
     guides.add_argument(
-        "group", nargs="?", choices=[*GUIDES, "propose", "run", "prompt"]
+        "group", nargs="?", choices=[*GUIDES, "gh", "propose", "run", "prompt"]
     )
     commands.add_parser(
         "doctor", help="check the project and the two MCP servers offline"
@@ -204,7 +204,9 @@ def arguments(argv):
         and parsed.rest[0] not in cli.command_names
     ):
         argv = [*argv[:-1], "ask", argv[-1]]
-    return cli.parse_args(argv)
+    args = cli.parse_args(argv)
+    args.explicit_steps = any(a == "--steps" or a.startswith("--steps=") for a in argv)
+    return args
 
 
 def main():
@@ -225,6 +227,13 @@ def main():
         run(args)
         return
     if args.command == "tools":
+        if args.group in ("git", "gh"):
+            print(
+                (
+                    Path(__file__).resolve().with_name("tools") / f"{args.group}.md"
+                ).read_text()
+            )
+            return
         if args.group in (None, "prompt"):
             print(system_prompt(writable=not args.read_only))
             if args.group == "prompt":

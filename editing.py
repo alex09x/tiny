@@ -184,6 +184,11 @@ class Proposals:
         return not self.closed and bool(self.error or self.report)
 
     def __call__(self, text, emit):
+        if getattr(self, "skills", None) and self.skills.needs_repair:
+            try:
+                self.skills.begin_repair()
+            except TinyError as exc:
+                return "No change. " + str(exc)
         if self.closed:
             return "No further change accepted. Report the last host result."
         try:
@@ -223,6 +228,15 @@ class Proposals:
         self.error = None
         self.summary = clean(description).strip()
         self.closed = not self.report.retryable
+        if (
+            getattr(self, "skills", None)
+            and self.skills.slug
+            and self.report.status == "passed"
+        ):
+            return (
+                self.status()
+                + "\nReady. Use git and gh via run according to the user's request."
+            )
         return self.status() + (
             "\nCorrect the full proposal against HEAD."
             if not self.closed
@@ -279,6 +293,9 @@ class Proposals:
                 sys.stdout.buffer.write(self.data)
                 sys.stdout.buffer.flush()
         emit(status + "\n  Original checkout unchanged.")
+        skills = getattr(self, "skills", None)
+        if skills and skills.head and skills.needs_repair:
+            return f"\n[Tiny: checks {self.report.status}, commit {skills.head} on {skills.branch}]"
         return f"\n[Tiny: {self.report.status}, proposed only, HEAD {self.base[:12]}: {', '.join(self.paths)}]"
 
 

@@ -59,6 +59,8 @@ FIXED = {
     "restore": ("context", "restore", "id"),
 }
 HELP = {
+    "git": "In chat, use git status, git diff, git log, git branch, git commit -m 'title', git push.",
+    "gh": "In chat, use gh repo view, gh pr create, gh pr view, gh pr checks --watch, gh run view --log-failed, gh pr merge.",
     "edits": (
         'propose example: {"edits":[{"path":"a.py","old":"a","new":"b"}]}. '
         "All edits use one snapshot. Use op insert_before/after(anchor,text), append/prepend(text), "
@@ -105,6 +107,15 @@ def schema(notes=False):
             },
         },
     }
+
+
+def dispatcher(invoke, notes):
+    def dispatch(clients, call, log):
+        if call["function"].get("name") == "tools":
+            return guide(call, notes)
+        return invoke(clients, call, log)
+
+    return dispatch
 
 
 def guide(call, notes):
@@ -269,6 +280,30 @@ class Runs:
                 group.parts.append(({"content": str(e)}, None))
                 continue
             remaining -= len(block)
+            skills = getattr(propose, "skills", None)
+            if skills and any(skills.handles(line) for line in block):
+                for line in block:
+                    try:
+                        if not skills.handles(line):
+                            raise TinyError(
+                                "Keep git and gh separate from regular reads"
+                            )
+                        emit("  " + " ".join(line.split()[:2]))
+                        result = skills.execute(line)
+                        self.operations[line.split()[0]] += 1
+                        work.seen.clear()
+                        group.parts.append(({"content": result}, None))
+                    except (TinyError, ValueError) as exc:
+                        self.errors += 1
+                        reason = (
+                            str(exc)
+                            if isinstance(exc, TinyError)
+                            else "Invalid arguments"
+                        )
+                        emit("  ! " + reason)
+                        group.parts.append(({"content": reason}, None))
+                        break
+                continue
             emit(f"  run · {len(block)} commands")
             prepared = []
             for i, line in enumerate(block):
