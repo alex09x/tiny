@@ -87,6 +87,22 @@ class Feedback(unittest.TestCase):
         self.assertIsNone(report["b"]["initial_seconds"]["sum"])
         self.assertFalse(report["b"]["visible_passed_but_bug_tests_failed"])
 
+    def test_visible_failure_survives_a_strict_pass(self):
+        rows = [
+            {
+                "model": "tiny",
+                "instance_id": str(i),
+                "status": "pass",
+                "metrics": {"internal": status},
+            }
+            for i, status in enumerate(["failed", "unverified", "passed", None])
+        ]
+        summary = review(rows)["tiny"]
+        self.assertEqual(summary["outcomes"], {"pass": 4})
+        self.assertEqual(summary["strict_pass_with_visible_failures"], ["0"])
+        self.assertEqual(summary["strict_pass_without_visible_verdict"], ["1", "3"])
+        self.assertEqual(summary["strict_and_visible_passed"], ["2"])
+
     def test_filename_or_node_id_beats_coincidental_substrings(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

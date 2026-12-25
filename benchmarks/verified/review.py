@@ -49,10 +49,19 @@ def review(results):
         regressions = []
         blocked = []
         visible_failed = []
+        confirmed, conflicts, unverified = [], [], []
         for row in rows:
             case = row["instance_id"]
             metrics = row.get("metrics", {})
-            if metrics.get("internal") == "failed":
+            visible = metrics.get("internal")
+            if row["status"] == "pass":
+                if visible == "passed":
+                    confirmed.append(case)
+                elif visible == "failed":
+                    conflicts.append(case)
+                else:
+                    unverified.append(case)
+            if visible == "failed":
                 visible_failed.append(case)
             if row["status"] in ("error", "invalid_base", "no_patch"):
                 blocked.append(case)
@@ -60,11 +69,14 @@ def review(results):
                 continue
             if row.get("new_failures"):
                 regressions.append(case)
-            if metrics.get("internal") == "passed" and row["grade"]["missing_fixes"]:
+            if visible == "passed" and row["grade"]["missing_fixes"]:
                 missed.append(case)
         summary[model] = {
             "attempts": len(rows),
             "outcomes": dict(Counter(r["status"] for r in rows)),
+            "strict_and_visible_passed": confirmed,
+            "strict_pass_with_visible_failures": conflicts,
+            "strict_pass_without_visible_verdict": unverified,
             "visible_passed_but_bug_tests_failed": missed,
             "new_failures": regressions,
             "visible_failed": visible_failed,

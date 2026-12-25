@@ -72,6 +72,8 @@ directory with patches, per-attempt metrics and grading results. Open
 `review.json` to see which tasks passed visible tests but missed the bug,
 which introduced failures, and which could not be graded. It lists the
 slowest operation per model and how many attempts reported each metric.
+For each strict pass, check whether the original tests also passed, failed
+or gave no verdict. A benchmark can replace a test that the patch breaks.
 Concurrent operations overlap, so their durations do not add up to elapsed time.
 An interrupted
 run keeps its selection. Use `--round` to revisit it. For other harnesses,
