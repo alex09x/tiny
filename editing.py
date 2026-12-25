@@ -160,6 +160,7 @@ def verify_patch(
     if report.retryable and not awaited(report, f"{question} {suggested}"):
         emit("  Comparing failed checks with unchanged HEAD")
         with isolated(root, base) as control:
+            control.unsupported = code.unsupported
             report = relative(report, verify(control, changes))
     if not named:
         return report
@@ -175,6 +176,7 @@ class Proposals:
     def __init__(self, root, *, test_name=None, question="", index=None):
         self.root = root
         self.index = index
+        self.unsupported = index.unsupported if isinstance(index, Server) else set()
         self.handles = {}
         self.summary = ""
         self.test_name = test_name
@@ -220,6 +222,7 @@ class Proposals:
                     .strip()
                 )
             with isolated(self.root, self.base) as code:
+                code.unsupported = self.unsupported
                 self.evaluate(code, plan, emit)
         except (TinyError, OSError, ValueError, KeyError, TypeError) as exc:
             self.error = (

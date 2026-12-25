@@ -11,11 +11,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from bridge import TinyError
+from bridge import Server, TinyError
 from discovery import Match
 from edit_analysis import analysis
 from edit_checks import requested, summary
 from edit_flow import call
+from editing import Proposals
 from transport import Transport
 
 
@@ -25,7 +26,11 @@ def reply(text):
 
 class Budgets(unittest.TestCase):
     def setUp(self):
-        self.code = Mock(names={"code_run_result", "code_workflow"}, idle_checks=True)
+        self.code = Mock(
+            names={"code_run_result", "code_workflow"},
+            idle_checks=True,
+            unsupported=set(),
+        )
         self.value = {"results": [{"status": "passed", "tests": {"passed": 1}}]}
         self.report = {
             "structuredContent": {
@@ -49,12 +54,16 @@ class Budgets(unittest.TestCase):
             names = [
                 {
                     "name": "code_workflow",
+                    "inputSchema": {"description": "idle_timeout_secs"},
+                },
+                {
+                    "name": "code_exec",
                     "inputSchema": {
-                        "description": "idle_timeout_secs"
+                        "properties": {"idle_timeout_secs": {}}
                         if advertised
-                        else "timeout_secs"
+                        else {"timeout_secs": {}}
                     },
-                }
+                },
             ]
             if collector:
                 names.append({"name": "code_run_result"})
@@ -83,6 +92,83 @@ class Budgets(unittest.TestCase):
             self.assertEqual(rpc.args[1]["name"], "code_run_result")
             self.assertEqual(rpc.args[1]["arguments"]["run"], "run-3")
             self.assertLessEqual(rpc.kwargs["timeout"], 250)
+
+    def test_wording_can_change(self):
+        self.code.request.side_effect = [
+            reply("Waiting on run `run-18`. Fetch it later."),
+            reply("Still processing run `run-18`."),
+            self.report,
+        ]
+        self.assertEqual(self.check(), self.value)
+        self.assertEqual(
+            self.code.request.call_args.args[1]["arguments"]["run"], "run-18"
+        )
+
+    def test_unsupported_node_downgrades_next_check_only(self):
+        self.value["results"][0]["diagnostics"] = [
+            "warning: [idle-timeout-unsupported] Old worker"
+        ]
+        self.value["status"] = "passed"
+        self.code.request.return_value = self.report
+        result = summary(self.check())
+        self.assertEqual(result.status, "passed")
+        self.assertIn("Worker does not support", result.detail)
+        self.code.request.assert_called_once()
+        self.assertEqual(
+            self.code.request.call_args.args[1]["arguments"]["timeout_ms"], 600000
+        )
+        self.check()
+        self.assertEqual(
+            self.code.request.call_args.args[1]["arguments"]["timeout_ms"], 148000
+        )
+
+    def test_consumed_id_is_never_retried(self):
+        self.code.request.side_effect = [
+            self.pending,
+            {**reply("no run `run-3` in this prod-code MCP server"), "isError": True},
+        ]
+        with self.assertRaisesRegex(TinyError, "no run"):
+            self.check()
+        self.assertEqual(self.code.request.call_count, 2)
+
+    def test_downgrade_survives_new_worktree_but_not_new_session(self):
+        root = Path.cwd()
+        index = Server(root, "code")
+        initial = Proposals(root, index=index)
+        initial.unsupported.add("idle_timeout_secs")
+        index.disconnect()
+        self.assertIn("idle_timeout_secs", Proposals(root, index=index).unsupported)
+        self.assertFalse(Proposals(root, index=Server(root, "code")).unsupported)
+
+    def test_ambiguous_id_does_not_start_a_poll(self):
+        self.code.request.return_value = reply("run `run-3` instead of run `run-4`")
+        with self.assertRaisesRegex(TinyError, "Incomplete"):
+            self.check()
+        self.code.request.assert_called_once()
+
+    def test_partial_workflow_retains_idle_reason(self):
+        self.code.request.return_value = {
+            "isError": False,
+            "structuredContent": {
+                "status": "partial",
+                "steps": [
+                    {
+                        "status": "error",
+                        "value": {
+                            "results": [
+                                {
+                                    "status": "timed_out",
+                                    "stopped_by": "idle_timeout_secs",
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+        }
+        verdict = summary(self.check())
+        self.assertEqual(verdict.status, "unverified")
+        self.assertIn("No progress", verdict.detail)
 
     def test_old_client_uses_original_limits(self):
         self.code.idle_checks = False

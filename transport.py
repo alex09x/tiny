@@ -28,6 +28,7 @@ class Transport:
         self.counter = 0
         self.names = set()
         self.idle_checks = False
+        self.unsupported = set()
 
     def connect(self, exe, args, env):
         try:
@@ -52,8 +53,9 @@ class Transport:
             tools = self.request("tools/list", {})["tools"]
             self.names = {t["name"] for t in tools}
             self.idle_checks = "code_run_result" in self.names and any(
-                t["name"] == "code_workflow"
-                and "idle_timeout_secs" in json.dumps(t.get("inputSchema", {}))
+                t["name"] == "code_exec"
+                and "idle_timeout_secs"
+                in t.get("inputSchema", {}).get("properties", {})
                 for t in tools
             )
 

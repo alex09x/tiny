@@ -171,12 +171,13 @@ class Skills:
         self.stack.close()
         tree, _ = self.stack.enter_context(checkout(self.root, self.head))
         code = Server(tree, "code", exclude=self.root)
+        code.unsupported = self.editor.unsupported
         self.stack.callback(
             lambda: hand_back(self.root, tree) if code.counter else None
         )
         self.stack.callback(code.close)
         self.servers.update(git=Git(tree), code=code)
-        self.editor.__init__(tree, question="")
+        self.editor.__init__(tree, question="", index=code)
         self.editor.skills = self
         code.handles = self.editor.handles
         self.needs_repair = False

@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 import prefetch
 from bridge import TinyError, clean
 from discovery import declared
-from edit_flow import call
+from edit_flow import call, idle_unsupported
 from history import Git
 
 NARROW = {"test file", "test files", "related tests", "test target"}
@@ -82,7 +82,7 @@ def summary(value):
             parts.append("No progress for 60 seconds")
         elif r.get("stopped_by") == "timeout_secs":
             parts.append("Command time limit reached")
-        if "idle-timeout-unsupported" in str(r.get("warnings", [])):
+        if idle_unsupported(r):
             parts.append("Worker does not support the idle limit")
         if r.get("reason"):
             parts.append(str(r["reason"])[:220])

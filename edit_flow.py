@@ -15,23 +15,26 @@ from edit_ops import Rejected, confined
 from history import Git
 
 
+def idle_unsupported(row):
+    return any(
+        isinstance(item, str) and item.startswith("warning: [idle-timeout-unsupported]")
+        for item in row.get("diagnostics") or []
+    )
+
+
 def finish_check(code, reply, deadline):
     """Collect one detached workflow on its original MCP connection. Never resubmit."""
     run = None
-    while not reply.get("structuredContent") and not reply.get("isError"):
-        parts = reply.get("content") or []
-        if len(parts) != 1 or parts[0].get("type") != "text":
+    while "structuredContent" not in reply and not reply.get("isError"):
+        ids = {
+            ident
+            for part in reply.get("content") or []
+            if part.get("type") == "text"
+            for ident in re.findall(r"\brun `(run-\d+)`", part.get("text", ""))
+        }
+        if len(ids) != 1 or (run is not None and run not in ids):
             break
-        text = parts[0].get("text", "")
-        if run is None:
-            match = re.match(
-                r"code_workflow is still running after \d+s, as run `(run-\d+)`;", text
-            )
-            if not match:
-                break
-            run = match[1]
-        elif not text.startswith(f"code_workflow run `{run}` is still running,"):
-            break
+        run = ids.pop()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TinyError("Verification deadline expired while collecting the report")
@@ -49,7 +52,11 @@ def call(code, action, args, *, seconds=24):
     if "code_workflow" not in code.names:
         raise TinyError("tiny edit requires prod-code 0.7.1 or later")
     checking = action == "verify_changed"
-    if checking and getattr(code, "idle_checks", False) is True:
+    if (
+        checking
+        and getattr(code, "idle_checks", False) is True
+        and "idle_timeout_secs" not in code.unsupported
+    ):
         args = {**args, "timeout_secs": 540, "idle_timeout_secs": 60}
         seconds = 600
     deadline = time.monotonic() + seconds + 5
@@ -70,7 +77,7 @@ def call(code, action, args, *, seconds=24):
         reply = finish_check(code, reply, deadline)
     result = reply.get("structuredContent") or {}
     steps = result.get("steps") or []
-    if reply.get("isError") and not steps:
+    if reply.get("isError"):
         raise TinyError(f"{action}: {reason(reply, code.root)}")
     if result.get("truncated") or len(steps) != 1:
         raise TinyError(
@@ -79,6 +86,8 @@ def call(code, action, args, *, seconds=24):
     step = steps[0]
     value = step.get("value")
     if action == "verify_changed" and isinstance(value, dict) and value.get("results"):
+        if any(idle_unsupported(row) for row in value["results"]):
+            code.unsupported.add("idle_timeout_secs")
         return value
     if (
         result.get("status") != "complete"

@@ -101,7 +101,8 @@ select a command, a different workspace or a verification policy.
    a check stops after 60 seconds without progress. Output, CPU work and
    supported I/O measurements count as progress. A command can run for up to
    nine minutes and the workflow for ten. Older clients retain the 140-second
-   limit. An older worker with a newer client may only enforce the command cap.
+   limit. If an older worker can enforce only the command cap, Tiny reports
+   the warning and uses 140 seconds for subsequent checks in that session.
 4. Changes to existing tests detected by filename or inline test markers receive
    `unverified`. This heuristic cannot recognize every test. When a Rust file
    keeps its test module in another file, Tiny protects that file and the `mod`
