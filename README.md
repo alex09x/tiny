@@ -118,6 +118,28 @@ original branch stays unchanged. The conversation remembers the answer, paths
 and status. Later requests start from the checkout and do not automatically
 stack saved patches.
 
+## Commit a verified patch
+
+By default, Tiny leaves you a patch. For a single request you can ask it to
+commit on a new local branch. Add `--push OWNER/REPO` to publish that branch
+to GitHub. Supply the message and destination on the command line.
+
+```sh
+tiny --commit "Count the partial page" "Fix page_count in pages.py."
+tiny --commit "Fix rounding" --push OWNER/REPO "Round partial pages up."
+```
+
+Each example starts a new request. Tiny commits only when the selected tests
+pass and the base and touched paths still match. It creates a fresh
+`tiny/<id>` branch and leaves your current branch, files and index in place.
+The model cannot request a commit or push through its tools.
+
+Use `--push` only when you want the resulting patch sent automatically.
+It requires an authenticated GitHub CLI, matching fetch and push URLs for
+`origin`, and a base commit at the tip of a remote branch. Tiny checks the
+published commit ID. If delivery fails, the local branch remains. Tiny
+does not open a pull request or merge the change.
+
 ## Conversations
 
 Run `tiny` for an interactive conversation. Type `/new` to start over or `/quit`
@@ -359,7 +381,9 @@ It checks unwanted and missing patches, checkout isolation and test status.
 
 ### Checkout-specific questions
 
-Run from Tiny (5 questions). The English questions check focused
+Tiny includes five questions about its own source. For another checkout,
+put a local JSON file in `~/.local/share/tiny/benchmarks/<folder-name>.json`
+using the format of `benchmarks/tiny.json`. The English questions check focused
 code and history lookups. Each case requires both a value and its source path.
 They do not measure general coding quality. Keep the target revision fixed
 when comparing runs. Each case gets fresh context and a pinned model.

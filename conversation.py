@@ -121,3 +121,7 @@ def turn(args, root, servers, session, proxy, question, emit):
         raise TinyError("No edits proposed")
     if args.command and editor and editor.report and editor.report.status != "passed":
         raise SystemExit(2 if editor.report.status == "unverified" else 1)
+    if getattr(args, "commit", None) is not None:
+        from delivery import deliver
+
+        deliver(root, editor, args.commit, args.push, emit)
