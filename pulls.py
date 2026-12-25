@@ -22,7 +22,7 @@ def configure(commands):
         "pr", help="open, inspect or merge a GitHub pull request"
     )
     modes = parser.add_subparsers(dest="action", required=True)
-    for name in ("create", "status", "merge"):
+    for name in ("create", "status", "merge", "wait", "logs", "fix", "diff"):
         p = modes.add_parser(name)
         p.add_argument("repository", metavar="OWNER/REPO")
         if name == "create":
@@ -30,12 +30,25 @@ def configure(commands):
             p.add_argument("--title", required=True)
         else:
             p.add_argument("number", type=int)
-        if name != "status":
+        if name in ("create", "merge", "fix"):
             p.add_argument("--base", required=True)
-        if name == "merge":
+        if name in ("merge", "fix"):
             p.add_argument(
                 "--head", required=True, help="full commit ID shown by pr status"
             )
+        if name in ("wait", "fix"):
+            p.add_argument(
+                "--timeout", type=int, default=900, help="CI wait budget in seconds"
+            )
+        if name == "fix":
+            p.add_argument("--attempts", type=int, choices=range(1, 4), default=1)
+            p.add_argument(
+                "--merge",
+                dest="merge_repair",
+                action="store_true",
+                help="merge only after CI succeeds",
+            )
+        if name == "merge":
             p.add_argument(
                 "--allow-no-checks",
                 action="store_true",
@@ -94,7 +107,7 @@ def base_name(root, name):
     command(root, "check-ref-format", "refs/heads/" + name)
 
 
-def create(root, slug, branch, base, title):
+def open_request(root, slug, branch, base, title):
     destination(root, slug)
     base_name(root, base)
     head, parent = local_pair(root, branch)
@@ -115,10 +128,15 @@ def create(root, slug, branch, base, title):
     )
     if pr["head"]["sha"] != head or pr["base"]["sha"] != parent:
         raise TinyError("The PR opened while a branch changed. Inspect it on GitHub.")
-    return f"https://github.com/{slug}/pull/{pr['number']}\nHead {head}"
+    return pr
 
 
-def inspect_pr(root, slug, number):
+def create(root, slug, branch, base, title):
+    pr = open_request(root, slug, branch, base, title)
+    return f"https://github.com/{slug}/pull/{pr['number']}\nHead {pr['head']['sha']}"
+
+
+def snapshot(root, slug, number):
     destination(root, slug)
     if number <= 0:
         raise TinyError("Use a positive PR number")
@@ -127,6 +145,7 @@ def inspect_pr(root, slug, number):
     if not SHA.fullmatch(head):
         raise TinyError("Invalid PR head")
     states = []
+    failed = []
     for path, key in [("check-runs", "check_runs"), ("status", "statuses")]:
         result = api(root, slug, f"commits/{head}/{path}?per_page=100")
         items = result[key]
@@ -142,6 +161,18 @@ def inspect_pr(root, slug, number):
                     else "pending"
                 )
             states.append(state or "unknown")
+            if (
+                key == "check_runs"
+                and state == "failure"
+                and (item.get("app") or {}).get("slug") == "github-actions"
+                and item.get("head_sha") == head
+            ):
+                failed.append(item)
+    return pr, states, failed
+
+
+def inspect_pr(root, slug, number):
+    pr, states, _ = snapshot(root, slug, number)
     return pr, states
 
 
@@ -162,11 +193,10 @@ def status(root, slug, number):
     )
 
 
-def merge(root, slug, number, expected, base, allow_missing):
+def check_branch(root, slug, pr, expected, base):
     if not SHA.fullmatch(expected):
         raise TinyError("Pass the full PR commit ID from pr status with --head")
     base_name(root, base)
-    pr, states = inspect_pr(root, slug, number)
     if pr["state"] != "open" or pr.get("draft") is not False or pr.get("merged"):
         raise TinyError("PR is closed, merged or a draft")
     for side in ("head", "base"):
@@ -176,8 +206,21 @@ def merge(root, slug, number, expected, base, allow_missing):
             raise TinyError("Both branches must belong to the requested repository")
     if pr["head"]["sha"] != expected or pr["base"]["ref"] != base:
         raise TinyError("PR head or target changed. Review it again.")
-    if local_pair(root, pr["head"]["ref"]) != (expected, pr["base"]["sha"]):
+    tip, parent = local_pair(root, pr["head"]["ref"])
+    count = pr.get("commits", 1)
+    if type(count) is not int or count < 1 or count > 100:
+        raise TinyError("Expected a short linear Tiny branch")
+    if count > 1:
+        parent = command(root, "rev-parse", expected + "~" + str(count))
+        if command(root, "rev-list", "--merges", parent + ".." + expected):
+            raise TinyError("Merge commits on the Tiny branch require manual review")
+    if (tip, parent) != (expected, pr["base"]["sha"]):
         raise TinyError("The local branch or remote base has changed")
+
+
+def merge(root, slug, number, expected, base, allow_missing):
+    pr, states = inspect_pr(root, slug, number)
+    check_branch(root, slug, pr, expected, base)
     if not states and not allow_missing:
         raise TinyError(
             "No checks reported. Use --allow-no-checks only if none are expected."
@@ -204,6 +247,25 @@ def dispatch(root, args):
     slug = args.repository
     if args.action == "status":
         return status(root, slug, args.number)
+    if args.action == "diff":
+        pr, _ = inspect_pr(root, slug, args.number)
+        base, head = pr["base"]["sha"], pr["head"]["sha"]
+        if not SHA.fullmatch(base) or not SHA.fullmatch(head):
+            raise TinyError("Invalid PR revision")
+        return clean(
+            command(
+                root,
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                base + "..." + head,
+                "--",
+            )
+        )
+    if args.action in ("logs", "wait", "fix"):
+        from pr_ci import dispatch_ci
+
+        return dispatch_ci(root, args)
     if args.read_only:
         raise TinyError("PR writes are disabled in read-only mode")
     if args.action == "create":

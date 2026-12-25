@@ -131,3 +131,6 @@ class Delivery(unittest.TestCase):
         validate_options(a, self.root)
         self.assertEqual(a.question, "fix")
         self.assertIsNone(args(["ask", "commit and push"]).commit)
+        for flags in [["--merge"], ["--fix-ci", "1"], ["--pr", "main"]]:
+            with self.assertRaises(TinyError):
+                validate_options(args([*flags, "Fix pagination"]), self.root)

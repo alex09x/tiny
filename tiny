@@ -53,6 +53,25 @@ def options(cli, child=False):
         help="also publish that new branch to the matching GitHub origin",
     )
     cli.add_argument(
+        "--pr",
+        metavar="BASE",
+        default=default(None),
+        help="open a PR into BASE after --push",
+    )
+    cli.add_argument(
+        "--fix-ci",
+        type=int,
+        choices=range(1, 4),
+        default=default(0),
+        help="maximum verified CI repairs on that PR",
+    )
+    cli.add_argument(
+        "--merge",
+        action="store_true",
+        default=default(False),
+        help="wait for green CI and merge the requested PR",
+    )
+    cli.add_argument(
         "--journal",
         choices=("off", "note", "answer"),
         default=default(os.getenv("TINY_JOURNAL", "note")),
@@ -155,6 +174,10 @@ def parser():
     for group, actions in TOOLS.items():
         group_cli = commands.add_parser(group, help=f"query {group} without a model")
         sub = group_cli.add_subparsers(dest="action", required=True)
+        if group == "git":
+            import git_cli
+
+            git_cli.configure(sub)
         for action, (required, optional) in actions.items():
             op = sub.add_parser(action)
             for key in required.split():
@@ -186,7 +209,13 @@ def arguments(argv):
 
 def main():
     args = arguments(sys.argv[1:])
-    if args.commit is not None or args.push is not None:
+    if (
+        args.commit is not None
+        or args.push is not None
+        or args.pr is not None
+        or args.fix_ci
+        or args.merge
+    ):
         from delivery import validate_options
 
         validate_options(args, project(args.repo))
@@ -219,6 +248,11 @@ def main():
     print(f"Tiny · {clean(str(root))}", file=sys.stderr)
     if args.command == "pr":
         print(pulls.dispatch(root, args))
+        return
+    if args.command == "git" and args.action not in TOOLS["git"]:
+        import git_cli
+
+        print(git_cli.dispatch(root, args))
         return
     if args.command == "sessions":
         from datetime import datetime, timezone

@@ -11,6 +11,7 @@ import re
 import secrets
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from bridge import TinyError, executable
@@ -19,6 +20,14 @@ from history import Git
 
 
 def validate_options(args, root):
+    if args.pr is not None:
+        if not args.push:
+            raise TinyError("--pr requires --push OWNER/REPO and --commit MESSAGE")
+        from pulls import base_name
+
+        base_name(root, args.pr)
+    elif args.fix_ci or args.merge:
+        raise TinyError("--merge and --fix-ci require --pr BASE")
     if args.push is None and args.commit is None:
         return
     if args.read_only or args.command not in ("ask", "edit") or args.steps < 2:
@@ -107,7 +116,8 @@ def identity(root, key):
     return value
 
 
-def push_new(root, url, branch, sha):
+@contextmanager
+def transport(root):
     # A fresh bare repository isolates HTTPS from local URL rewrite rules.
     # The remote must already have the parent before we send a new commit.
     gh, _ = executable(root, "gh")
@@ -116,8 +126,6 @@ def push_new(root, url, branch, sha):
     obj = Path(
         command(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
     )
-    ref = "refs/heads/" + branch
-    parent = command(root, "rev-parse", sha + "^")
     auth = [
         "-c",
         "credential.helper=" + gh + " auth git-credential",
@@ -131,17 +139,26 @@ def push_new(root, url, branch, sha):
         def send(*args):
             return command(bare, *auth, *args, network=True, objects=obj)
 
+        yield send
+
+
+def push_new(root, url, branch, sha, *, previous=None):
+    ref = "refs/heads/" + branch
+    parent = command(root, "rev-parse", sha + "^")
+    if previous is not None and parent != previous:
+        raise TinyError("Repair must be a direct child of the reviewed head")
+    with transport(root) as send:
         try:
             heads = send("ls-remote", "--heads", url)
             if not any(
                 line.startswith(parent + "\trefs/heads/") for line in heads.splitlines()
             ):
                 raise TinyError("The base must be an existing remote branch tip")
-            # Empty expected value requires that the destination does not exist.
+            # Create only, or compare and swap the exact parent of a repair.
             send(
                 "push",
                 "--porcelain",
-                "--force-with-lease=" + ref + ":",
+                "--force-with-lease=" + ref + ":" + (previous or ""),
                 url,
                 sha + ":" + ref,
             )
@@ -153,7 +170,7 @@ def push_new(root, url, branch, sha):
             ) from exc
 
 
-def deliver(root, editor, message, slug, emit):
+def commit_patch(root, editor, message, identity_root):
     if (
         editor is None
         or editor.error
@@ -162,12 +179,10 @@ def deliver(root, editor, message, slug, emit):
         or editor.report.status != "passed"
     ):
         raise TinyError("No verified patch to commit")
-    url = destination(root, slug) if slug is not None else None
     draft = {"files": [{"path": path} for path in editor.paths]}
     clean_base(root, editor.base, draft)
-    branch = "tiny/" + secrets.token_hex(8)
-    name = identity(root, "name")
-    email = identity(root, "email")
+    name = identity(identity_root, "name")
+    email = identity(identity_root, "email")
     with checkout(root, editor.base) as (tree, _):
         command(tree, "apply", "--cached", "--whitespace=nowarn", "-", data=editor.data)
         files = command(
@@ -190,6 +205,13 @@ def deliver(root, editor, message, slug, emit):
             message.strip(),
         )
     clean_base(root, editor.base, draft)
+    return sha
+
+
+def deliver(root, editor, message, slug, emit):
+    url = destination(root, slug) if slug is not None else None
+    branch = "tiny/" + secrets.token_hex(8)
+    sha = commit_patch(root, editor, message, root)
     command(
         root,
         "update-ref",

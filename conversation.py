@@ -124,4 +124,8 @@ def turn(args, root, servers, session, proxy, question, emit):
     if getattr(args, "commit", None) is not None:
         from delivery import deliver
 
-        deliver(root, editor, args.commit, args.push, emit)
+        branch = deliver(root, editor, args.commit, args.push, emit)
+        if args.pr:
+            from pr_ci import after_push
+
+            after_push(root, branch, args, emit)

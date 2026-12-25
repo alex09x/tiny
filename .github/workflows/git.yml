@@ -1,0 +1,26 @@
+name: Tiny Git
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Git worktrees, PR checks and recovery
+        run: |
+          python3 -B -m unittest -v test_git_cli test_delivery test_pulls test_pr_ci \
+            test_exact.ExactTest.test_one_cli_protocol_and_shared_read_policy \
+            test_unified.Unified.test_question_and_read_only \
+            test_unified.Unified.test_repair_keeps_reads_and_draft_and_skips_redundant_summary

@@ -142,6 +142,20 @@ It requires an authenticated GitHub CLI, matching fetch and push URLs for
 `origin`, and a base commit at the tip of a remote branch. Tiny checks the
 published commit ID. If delivery fails, the local branch remains.
 
+To inspect a checkout or publish a local Tiny branch later:
+
+```sh
+tiny git status
+tiny git log
+tiny git branches
+tiny git fetch OWNER/REPO main
+tiny git push OWNER/REPO tiny/0123456789abcdef
+```
+
+`fetch` updates a remote tracking ref by fast-forward. It leaves local
+branches and files alone. `push` creates a remote branch and refuses to
+overwrite an existing one.
+
 ## GitHub pull requests
 
 Use the branch printed by `--push` and the base you want to target.
@@ -152,6 +166,9 @@ number and commit ID below with your own.
 ```sh
 tiny pr create OWNER/REPO tiny/0123456789abcdef --base main --title "Fix rounding"
 tiny pr status OWNER/REPO 42
+tiny pr diff OWNER/REPO 42
+tiny pr wait OWNER/REPO 42 --timeout 600
+tiny pr logs OWNER/REPO 42
 tiny pr merge OWNER/REPO 42 --base main --head FULL_COMMIT_SHA
 ```
 
@@ -163,8 +180,42 @@ the head SHA so a later push to the PR branch stops it.
 
 Pending or unsuccessful checks block merging. If your project has no CI,
 you can explicitly pass `--allow-no-checks`. It only applies when GitHub
-reports no checks. Tiny leaves the branches in place and your local
-checkout unchanged.
+reports no checks. The local and remote PR branches remain available after
+the merge. The diff command needs both commits in your local repository.
+
+### Follow a change through CI
+
+For a trusted project, you can authorize a single request to open a PR,
+fix a failed GitHub Actions job and merge once all reported checks pass.
+
+```sh
+tiny --commit "Fix pagination" --push OWNER/REPO --pr main --fix-ci 1 --merge \
+  "Correct the page count in pages.py."
+```
+
+Omit `--merge` to review the result yourself. Without `--fix-ci`, a failure
+stops the run. With neither flag, Tiny returns the PR link immediately.
+To resume a failed PR, use the current SHA from `pr status`:
+
+```sh
+tiny pr fix OWNER/REPO 42 --head FULL_COMMIT_SHA --base main --attempts 1
+```
+
+Repair sends short filtered excerpts from up to three failed Actions jobs
+to the model. The filter cannot detect every secret. Use this only for logs
+you can share with your provider. `pr logs` displays the excerpts locally.
+
+Tiny checks the repair in a temporary worktree and pushes a direct child
+of the expected commit to the same branch. It only publishes changes to
+existing production files in the first commit. The branch must be local
+and checked out nowhere. A changed head or base, missing test evidence,
+or a repeated failure stops delivery. You can authorize up to three
+repairs. The default wait budget is 900 seconds. An in-flight model or
+test request can run longer. No automatic merge can skip checks.
+
+The public repository runs the Git and PR tests in GitHub Actions on pushes
+to main and on pull requests. They use temporary repositories and simulated
+API responses, so they need no model account or GitHub write access.
 
 ## Conversations
 
