@@ -3,7 +3,7 @@
 # Contact: alex@prod.codes
 # Author: https://prod.codes/about/
 
-"""One recoverable MCP stdio connection. Never replay an uncertain write."""
+"""One local process per lane. Never replay an uncertain write."""
 
 import contextlib
 import json
@@ -12,6 +12,7 @@ import select
 import subprocess
 import time
 
+import native_plugin
 from timing import operation, trace_time
 
 
@@ -41,6 +42,9 @@ class Transport:
                 stderr=subprocess.DEVNULL,
                 bufsize=0,
             )
+            if self.group == "code":
+                native_plugin.initialize(self)
+                return
             self.request(
                 "initialize",
                 {
@@ -52,16 +56,14 @@ class Transport:
             self.write({"method": "notifications/initialized", "params": {}})
             tools = self.request("tools/list", {})["tools"]
             self.names = {t["name"] for t in tools}
-            self.idle_checks = "code_run_result" in self.names and any(
-                t["name"] == "code_exec"
-                and "idle_timeout_secs"
-                in t.get("inputSchema", {}).get("properties", {})
-                for t in tools
-            )
 
         except BaseException as exc:
             self.disconnect()
             if isinstance(exc, (OSError, ValueError, KeyError, TypeError)):
+                if self.group == "code":
+                    raise TinyError(
+                        "Could not start tiny-prod-code. Check the plugin version and prod-code status."
+                    ) from exc
                 raise TinyError(f"Could not start {self.group} MCP") from exc
             raise
 
@@ -74,7 +76,9 @@ class Transport:
         except BaseException as exc:
             self.disconnect()
             if isinstance(exc, (OSError, ValueError, KeyError, TypeError)):
-                raise TinyError(f"{self.group} MCP connection failed") from exc
+                raise TinyError(
+                    f"{self.group} connection failed. Check the last operation before retrying."
+                ) from exc
             raise
         finally:
             if os.environ.get("TINY_BENCH_TIMINGS") == "1":
@@ -99,6 +103,10 @@ class Transport:
             data = data[n:]
 
     def _request(self, method, params, timeout):
+        if self.group == "code":
+            if method != "invoke":
+                raise TinyError("Unsupported native request")
+            return native_plugin.invoke(self, params)
         self.counter += 1
         self.write({"method": method, "id": self.counter, "params": params})
         deadline = time.monotonic() + timeout

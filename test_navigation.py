@@ -57,7 +57,7 @@ class SourceReads(unittest.TestCase):
         text = self.server.call("read", {"path": "policy.ts", "start": 9, "end": 12})
         self.assertEqual(text, "app/policy.ts\n9  start\n10  a | b\n11  end\n12  after")
         self.server.request.assert_called_once_with(
-            "tools/call",
+            "invoke",
             {
                 "name": "code_source",
                 "arguments": {"path": "app/policy.ts", "line": 10, "context": 2},

@@ -159,9 +159,7 @@ def parser():
     guides.add_argument(
         "group", nargs="?", choices=[*GUIDES, "gh", "propose", "run", "prompt"]
     )
-    commands.add_parser(
-        "doctor", help="check the project and the two MCP servers offline"
-    )
+    commands.add_parser("doctor", help="check project services without a model request")
     commands.add_parser("models", help="list supported models via the local proxy")
     run = commands.add_parser("ask", help="ask a question via the local proxy")
     run.add_argument("question")

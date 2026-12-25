@@ -3,7 +3,7 @@
 # Contact: alex@prod.codes
 # Author: https://prod.codes/about/
 
-"""A small, closed set of read operations over two local MCP servers."""
+"""Closed operations for the native code plugin and the local journal."""
 
 import os
 import shutil
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from transport import TinyError, Transport
 
-SERVERS = {"code": ("prod-code", "mcp"), "journal": ("kyb", "journal", "mcp")}
+SERVERS = {"code": ("tiny-prod-code",), "journal": ("kyb", "journal", "mcp")}
 # Required arguments, optional arguments. Never forward a model-supplied tool name.
 TOOLS = {
     "git": {
@@ -169,7 +169,7 @@ def tool_input(root, group, action, args):
 
         return "code_slice", manual_slice(data)
     if group == "code" and action in ("callers", "callees"):
-        data.update(depth=1, budget_secs=3)
+        data.update(depth=1)
     if group == "code" and action == "text":
         query = data.pop("query")
         if query.isidentifier():
@@ -218,7 +218,7 @@ class Server(Transport):
         self.handles = {}
 
     def lane(self, index):
-        # Each synchronous JSON-RPC pipe has one reader.
+        # Each pipe has one reader.
         if index == 0:
             return self
         if index not in self.peers:
@@ -233,6 +233,9 @@ class Server(Transport):
         self.disconnect()
         command, *args = SERVERS[self.group]
         exe, env = executable(self.root, command, exclude=self.exclude)
+        if self.group == "code":
+            cli, _ = executable(self.root, "prod-code", exclude=self.exclude)
+            env["TINY_PROD_CODE_CLI"] = cli
         self.connect(exe, args, env)
 
     def call(self, action, args):
@@ -245,8 +248,7 @@ class Server(Transport):
             from investigation import trace
 
             return trace(self, params)
-        if self.quick and name in ("code_references", "code_definition"):
-            params["budget_ms"] = 1600
+        indexed = self.quick and name in ("code_references", "code_definition")
         if name == "code_symbols" and self.quick:
             from discovery import symbols
 
@@ -265,8 +267,11 @@ class Server(Transport):
             bounds = (params.pop("start", 1), params.pop("end", 10_000_000))
         self.start()
         if name not in self.names:
-            raise TinyError(f"MCP server does not offer {name}")
-        result = self.request("tools/call", {"name": name, "arguments": params})
+            raise TinyError(f"Missing operation {name}")
+        result = self.request(
+            "invoke" if self.group == "code" else "tools/call",
+            {"name": name, "arguments": params},
+        )
         text = "\n".join(x["text"] for x in result["content"] if x["type"] == "text")
         if self.group == "code":
             text = text.replace(self.root.as_uri() + "/", "")
@@ -290,7 +295,7 @@ class Server(Transport):
             )
         if result.get("isError"):
             why = reason(result, self.root)
-            if "budget_ms" not in params or "symbol" not in params:
+            if not indexed or "symbol" not in params:
                 raise TinyError(f"{name} failed. {why}")
             from discovery import unindexed
 
@@ -319,9 +324,7 @@ class Server(Transport):
         self.start()
         if "code_source" not in self.names:
             raise TinyError("This prod-code version lacks code_source")
-        result = self.request(
-            "tools/call", {"name": "code_source", "arguments": params}
-        )
+        result = self.request("invoke", {"name": "code_source", "arguments": params})
         if result.get("isError"):
             raise TinyError(
                 "Source range unavailable. Check the path and line numbers."

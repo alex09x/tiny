@@ -148,7 +148,7 @@ def candidate(task, root, model, steps):
         capture_output=True,
         env={**os.environ, "TINY_BENCH_TIMINGS": "1"},
         stdin=subprocess.DEVNULL,
-        timeout=480,
+        timeout=1200,
         check=False,
     )
     log = proc.stderr.decode(errors="replace")

@@ -71,9 +71,9 @@ class EditTest(unittest.TestCase):
             files = [{**self.edit, "base_sha256": digest}]
             sequence = []
 
-            def server(method, request, timeout):
-                self.assertGreater(timeout, request["arguments"]["timeout_ms"] / 1000)
-                self.assertEqual(method, "tools/call")
+            def server(method, request):
+                self.assertNotIn("timeout_ms", request["arguments"])
+                self.assertEqual(method, "invoke")
                 self.assertEqual(request["name"], "code_workflow")
                 args = request["arguments"]
                 (step,) = args["steps"]
@@ -149,6 +149,9 @@ class EditTest(unittest.TestCase):
                 binary = folder / "prod-code"
                 binary.write_text("fixture")
                 binary.chmod(0o700)
+                plugin = folder / "tiny-prod-code"
+                plugin.write_text("fixture")
+                plugin.chmod(0o700)
             with (
                 editing.isolated(self.root, None) as code,
                 patch.dict(
@@ -159,7 +162,10 @@ class EditTest(unittest.TestCase):
                     with patch.object(lane, "connect") as start:
                         lane.start()
                     exe, _, env = start.call_args.args
-                    self.assertEqual(exe, str(Path(external) / "prod-code"))
+                    self.assertEqual(exe, str(Path(external) / "tiny-prod-code"))
+                    self.assertEqual(
+                        env["TINY_PROD_CODE_CLI"], str(Path(external) / "prod-code")
+                    )
                     self.assertNotIn(str(local), env["PATH"].split(os.pathsep))
 
     def test_node_copy_goes_after_the_tree_also_on_failure(self):

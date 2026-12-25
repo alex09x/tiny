@@ -16,8 +16,6 @@ from edit_flow import call, idle_unsupported
 from history import Git
 
 NARROW = {"test file", "test files", "related tests", "test target"}
-# Fallback for old clients without idle detection.
-TIMEOUT = 140
 TEST_FILE = re.compile(
     r"^tests?_|^spec_|(?:^|[._-])(?:test|tests|spec)\.|tests?\.(?:java|cs|swift)$"
 )
@@ -147,8 +145,7 @@ def run(code, changes, args):
     result = call(
         code,
         "verify_changed",
-        {**args, "timeout_secs": TIMEOUT},
-        seconds=TIMEOUT + 8,
+        args,
     )
     scope = frozenset(
         (

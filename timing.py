@@ -28,7 +28,6 @@ READS = frozenset(
         "code_callers",
         "code_callees",
         "code_validate_edits",
-        "code_run_result",
     ]
 )
 BUCKETS = WORKFLOW | READS | {"git", "git_worktree", "mcp_start", "workflow", "other"}

@@ -9,7 +9,7 @@ Each command starts in the nearest Git checkout and closes its servers when it e
 ## Try it
 
 Use Python 3.10 or newer on macOS or Linux. Put a symlink to `tiny` on your
-PATH. Install `prod-code` and `kyb` for the MCP servers and run `tiny doctor`
+PATH. Install `prod-code`, the native plugin below and `kyb`. Run `tiny doctor`
 from a trusted Git checkout. Model requests use a local CLIProxyAPI endpoint
 on port 8317. See [What leaves the machine](#what-leaves-the-machine) before
 sending source code.
@@ -56,6 +56,27 @@ checkout explicitly, use `tiny --repo /path/to/project doctor`. Tiny reads the e
 journal. It never installs hooks or backfills earlier conversations.
 A new project can have an empty journal.
 
+## Install the native plugin
+
+From the Tiny repository on macOS or Linux, with the current stable Rust toolchain:
+
+```sh
+cargo install --locked --path native
+```
+
+Keep `tiny-prod-code` and `prod-code` on PATH outside the project you want
+to edit. Tiny starts the plugin directly and reads its capabilities. The
+plugin uses `prod-code status --json` to select a worker and calls the
+Rust library shared with the prod-code CLI. That library is packaged as
+`prod-code-mcp` in v0.7.4. No MCP server or JSON-RPC is involved in code
+operations. The plugin and its engine version are pinned together. Updating
+the CLI alone does not update the engine. The KYB Journal still uses MCP.
+
+Independent reads report completed steps on stderr. A waiting notice means
+the plugin is connected. It does not measure a remote compiler's progress.
+Tiny limits silence on the local pipe to one minute. A lost reply to an
+edit is never retried automatically.
+
 ## Draft a patch
 
 In chat you can ask "Why does this fail?" and follow up with "Now fix it."
@@ -97,12 +118,10 @@ select a command, a different workspace or a verification policy.
    proposal can name one. The status says if the name came from the request or
    the model. It applies to every selected project. If the changed packages have
    no such test, Tiny looks for it in the packages that use them. Whole-project
-   runs stay off. With a prod-code client and worker that support idle limits,
-   a check stops after 60 seconds without progress. Output, CPU work and
-   supported I/O measurements count as progress. A command can run for up to
-   nine minutes and the workflow for ten. Older clients retain the 140-second
-   limit. If an older worker can enforce only the command cap, Tiny reports
-   the warning and uses 140 seconds for subsequent checks in that session.
+   runs stay off. The plugin allows up to nine minutes per test command
+   and ten minutes per verification workflow. The pinned engine does not
+   report per-command idle time. Read-only workflows can take up to one
+   minute per independent step.
 4. Changes to existing tests detected by filename or inline test markers receive
    `unverified`. This heuristic cannot recognize every test. When a Rust file
    keeps its test module in another file, Tiny protects that file and the `mod`
@@ -411,7 +430,7 @@ for documented decisions. Direct CLI queries select the source explicitly.
 
 Tiny restricts each tool group to its declared operations.
 The model can request declarative edits and patches. The host chooses the
-verification plan. The installed MCP servers remain trusted.
+verification plan. The installed native plugin and KYB clients remain trusted.
 Chat with a GitHub origin allows 14 turns per question by default. Other
 requests get six. Set `--steps` between 1 and 14 to override the default.
 The last turn disables calls with `tool_choice=none` while retaining the earlier

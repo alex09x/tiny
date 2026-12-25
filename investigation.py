@@ -83,12 +83,11 @@ def plan(data):
     if not path:
         checks({"$ref": "body#/path"})
     for edge in ("callers", "callees"):
-        add(edge, "code_" + edge, **target, depth=1, budget_secs=1, max_candidates=1)
+        add(edge, "code_" + edge, **target, depth=1, max_candidates=1)
     return {
         "steps": steps,
         "outputs": [s["id"] for s in steps],
         "structured": True,
-        "timeout_ms": 3500,
         "max_bytes": 65536,
     }
 
@@ -215,7 +214,9 @@ def render(code, params, report, tracked):
                 continue
             token = name.replace("::", ".").split(".")[0]
             test = bool(
-                re.search(r"\btest_?" + re.escape(token) + r"(?:\W|_)", m[3], re.IGNORECASE)
+                re.search(
+                    r"\btest_?" + re.escape(token) + r"(?:\W|_)", m[3], re.IGNORECASE
+                )
             )
             score = (
                 noise,
@@ -282,7 +283,7 @@ def trace(code, params):
     code.start()
     if "code_workflow" not in code.names:
         raise TinyError("Missing code_workflow")
-    reply = code.request("tools/call", {"name": "code_workflow", "arguments": params})
+    reply = code.request("invoke", {"name": "code_workflow", "arguments": params})
     result = reply.get("structuredContent")
     if reply.get("isError") or not isinstance(result, dict) or not result.get("steps"):
         raise TinyError("Workflow unavailable. Try a narrower definition or file.")

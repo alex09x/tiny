@@ -23,7 +23,7 @@ GRACE = 5
 
 def errors(code, texts):
     reply = code.request(
-        "tools/call",
+        "invoke",
         {
             "name": "code_validate_edits",
             "arguments": {

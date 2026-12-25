@@ -61,7 +61,7 @@ def search(client, term, files=False, path=None):
     params = {"query": term, "limit": 32, "files": files}
     if path:
         params["path"] = path
-    res = client.request("tools/call", {"name": "code_search", "arguments": params})
+    res = client.request("invoke", {"name": "code_search", "arguments": params})
     if res.get("isError"):
         raise TinyError("Index search failed")
     return list(
@@ -89,7 +89,7 @@ def unindexed(client, name, args, reason):
         # The path says where the symbol is declared. Other files can use it.
         word = re.split(r"\W+", symbol)[-1]
         params = {"pattern": rf"\b{word}\b", "max_results": 10}
-        reply = client.request("tools/call", {"name": "code_grep", "arguments": params})
+        reply = client.request("invoke", {"name": "code_grep", "arguments": params})
         if reply.get("isError"):
             raise TinyError(reason)
         text = "\n".join(x["text"] for x in reply["content"] if x["type"] == "text")
@@ -101,7 +101,7 @@ def unindexed(client, name, args, reason):
     from edit_flow import call
 
     target = {"symbol": symbol, "path": path or match.path}
-    item = call(client, "read", target, seconds=3)
+    item = call(client, "read", target)
     first, last = item["start_line"], item["end_line"]
     # An overload has this name too, but prod-code reads the implementation.
     line = match.line if match and first <= match.line <= last else first

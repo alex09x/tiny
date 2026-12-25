@@ -228,7 +228,7 @@ class Unified(unittest.TestCase):
                     server.start()
                 self.assertIsNone(server.process)
                 self.assertFalse(server.names)
-            self.assertEqual(launch.call_count, 2)
+            self.assertEqual(launch.call_count, 4)
 
     def test_named_symbol_and_test(self):
         tracked = {"bridge.py", "tests/test_app.py"}

@@ -127,11 +127,10 @@ def collect(servers, question, stats=None):
     plan = {
         "steps": steps,
         "outputs": [s["id"] for s in steps],
-        "timeout_ms": 2500,
         "max_bytes": 65536,
         "structured": True,
     }
-    response = code.request("tools/call", {"name": "code_workflow", "arguments": plan})
+    response = code.request("invoke", {"name": "code_workflow", "arguments": plan})
     if stats is not None:
         stats["initial_strategy"] = "code_workflow.read"
     parts = []
