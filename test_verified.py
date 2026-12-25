@@ -29,7 +29,7 @@ from benchmarks.verified.checks import (
 from benchmarks.verified.history import summarize
 from benchmarks.verified.rounds import choose, history, reserve, save
 from benchmarks.verified.suite import measure, verdict
-from benchmarks.verified.worker import command
+from benchmarks.verified.worker import command, manage
 from bridge import TinyError
 
 
@@ -112,6 +112,35 @@ class RoundTests(unittest.TestCase):
 
 
 class Checks(unittest.TestCase):
+    def test_only_remove_the_exact_image_pulled_for_a_task(self):
+        image = "swebench/sweb.eval.x86_64.demo-1:latest"
+        ident = "sha256:" + "a" * 64
+        existing = {"Id": ident, "RepoTags": [image]}
+        job = {"action": "prepare", "image": image}
+        with (
+            patch(
+                "benchmarks.verified.worker.inspect", return_value=existing
+            ) as inspect,
+            patch("benchmarks.verified.worker.subprocess.run") as run,
+        ):
+            self.assertFalse(manage(job)["owned"])
+            release = {**job, "action": "release", "image_id": ident}
+            for current in (
+                None,
+                {**existing, "RepoTags": [image, "extra"]},
+                {**existing, "Id": "changed"},
+            ):
+                inspect.return_value = current
+                self.assertFalse(manage(release)["removed"])
+            run.assert_not_called()
+            inspect.side_effect = [None, existing, existing]
+            self.assertTrue(manage(job)["owned"])
+            run.return_value.returncode = 0
+            self.assertTrue(manage(release)["removed"])
+            self.assertEqual(
+                run.call_args.args[0], ["docker", "image", "rm", "--no-prune", ident]
+            )
+
     def test_medium_and_model_pin_for_verified_only(self):
         with (
             patch("agent.credential", return_value="fake"),

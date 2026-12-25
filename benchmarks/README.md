@@ -53,7 +53,9 @@ Tiny checks its SHA-256 against the digest in `verified/rounds.py` before
 using any evaluation script. Allow access to GitHub for source archives
 and a Linux x86-64 prod-code worker with Docker and room for the images.
 Set the worker name in the state directory's `worker` file or pass
-`--worker NAME`. Each new image can take several gigabytes.
+`--worker NAME`. Each new image can take several gigabytes. Tiny keeps
+pre-existing images. After a task it tries to remove only the image it pulled,
+by ID, if that tag still names the same image and there are no other tags.
 
 ```sh
 tiny bench --suite verified --history

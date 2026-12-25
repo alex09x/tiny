@@ -7,6 +7,7 @@
 """Run one pinned SWE-bench Verified round. Keep grading inputs outside agent checkouts."""
 
 import concurrent.futures
+import fcntl
 import hashlib
 import json
 import subprocess
@@ -154,6 +155,57 @@ def solve(task, model, steps, node):
 
 def attempt(item, *, steps, node, folder, details, replay):
     task_id, model, index = item
+    image = details[task_id]["image"]
+    with (STATE / (task_id + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            receipt = execute({"action": "prepare", "image": image}, b"", node)
+        except (TinyError, OSError, ValueError, subprocess.SubprocessError):
+            row = {
+                "instance_id": task_id,
+                "model": model,
+                "status": "error",
+                "error": "image_prepare",
+            }
+            save(folder / f"{index:03d}-{task_id}.json", row)
+            print(model, task_id, "image preparation failed", file=sys.stderr)
+            return row
+        try:
+            row = run_one(
+                item,
+                steps=steps,
+                node=node,
+                folder=folder,
+                details=details,
+                replay=replay,
+            )
+        finally:
+            if receipt["owned"]:
+                try:
+                    result = execute(
+                        {
+                            "action": "release",
+                            "image": image,
+                            "image_id": receipt["image_id"],
+                        },
+                        b"",
+                        node,
+                    )
+                    removed = result["removed"]
+                except (TinyError, OSError, ValueError, subprocess.SubprocessError):
+                    removed = False
+                if not removed:
+                    print("Image retained on worker:", image, file=sys.stderr)
+        row["image_id"] = receipt["image_id"]
+        row["image_cache"] = (
+            "existing" if not receipt["owned"] else "removed" if removed else "retained"
+        )
+        save(folder / f"{index:03d}-{task_id}.json", row)
+        return row
+
+
+def run_one(item, *, steps, node, folder, details, replay):
+    task_id, model, index = item
     task = details[task_id]
     dest = folder / f"{index:03d}-{task_id}"
     row = {"instance_id": task_id, "model": model, "status": "error"}
@@ -235,6 +287,13 @@ def run(args):
         raise TinyError("Choose a fresh export folder")
     if not args.list and not args.export:
         import swebench.harness.log_parsers  # noqa: F401
+    worker = args.worker
+    if not worker and (STATE / "worker").is_file():
+        worker = (STATE / "worker").read_text().strip()
+    if not worker and not (args.list or args.export):
+        raise TinyError(
+            "Choose a Docker worker with --worker to keep the whole trial on one node"
+        )
     manifest = reserve(
         catalog,
         10 if args.sample is None else args.sample,
@@ -289,9 +348,6 @@ def run(args):
             off = (i + j) % len(models)
             for model in models[off:] + models[:off]:
                 jobs.append((t["instance_id"], model, len(jobs)))
-    worker = args.worker
-    if not worker and (STATE / "worker").is_file():
-        worker = (STATE / "worker").read_text().strip()
 
     def work(item):
         return attempt(

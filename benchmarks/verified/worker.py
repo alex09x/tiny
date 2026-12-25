@@ -17,6 +17,54 @@ from pathlib import Path
 IMAGE = r"swebench/sweb\.eval\.x86_64\.[a-z0-9_.-]+:latest"
 
 
+def inspect(image):
+    p = subprocess.run(
+        ["docker", "image", "inspect", image],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if p.returncode:
+        if b"No such" in p.stderr:
+            return None
+        raise RuntimeError("Docker inspection failed")
+    return json.loads(p.stdout)[0]
+
+
+def manage(task):
+    image = task["image"]
+    if not re.fullmatch(IMAGE, image):
+        raise ValueError("Unexpected benchmark image")
+    current = inspect(image)
+    if task["action"] == "prepare":
+        if current is not None:
+            return {"owned": False, "image_id": current["Id"]}
+        subprocess.run(
+            ["docker", "pull", image],
+            check=True,
+            timeout=540,
+            stdout=subprocess.DEVNULL,
+        )
+        return {"owned": True, "image_id": inspect(image)["Id"]}
+    if task["action"] != "release":
+        raise ValueError("Unknown image operation")
+    expected = task["image_id"]
+    if (
+        not current
+        or current["Id"] != expected
+        or current.get("RepoTags") != [image]
+        or not re.fullmatch(r"sha256:[a-f0-9]{64}", expected)
+    ):
+        return {"removed": False}
+    p = subprocess.run(
+        ["docker", "image", "rm", "--no-prune", expected],
+        check=False,
+        timeout=90,
+        capture_output=True,
+    )
+    return {"removed": p.returncode == 0}
+
+
 def command(job, patch):
     image = job["image"]
     if not re.fullmatch(IMAGE, image):
@@ -25,6 +73,7 @@ def command(job, patch):
         "docker",
         "run",
         "--rm",
+        "--pull=never",
         "--network=none",
         "--memory=6g",
         "--pids-limit=512",
@@ -86,7 +135,10 @@ def run(job, patch):
 if __name__ == "__main__":
     task = json.loads(Path("job.json").read_text())
     diff = base64.b64decode(task.pop("diff"))
-    result = run(task, diff)
+    if task.get("action"):
+        result = {**manage(task), "sha": hashlib.sha256(diff).hexdigest()}
+    else:
+        result = run(task, diff)
     if task.get("files") and result["rc"] == 1:
         result["baseline"] = run(task, b"")
     Path("result.json").write_text(json.dumps(result))
