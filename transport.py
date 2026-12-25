@@ -27,6 +27,7 @@ class Transport:
         self.pending = b""
         self.counter = 0
         self.names = set()
+        self.idle_checks = False
 
     def connect(self, exe, args, env):
         try:
@@ -48,7 +49,13 @@ class Transport:
                 },
             )
             self.write({"method": "notifications/initialized", "params": {}})
-            self.names = {t["name"] for t in self.request("tools/list", {})["tools"]}
+            tools = self.request("tools/list", {})["tools"]
+            self.names = {t["name"] for t in tools}
+            self.idle_checks = "code_run_result" in self.names and any(
+                t["name"] == "code_workflow"
+                and "idle_timeout_secs" in json.dumps(t.get("inputSchema", {}))
+                for t in tools
+            )
 
         except BaseException as exc:
             self.disconnect()
@@ -114,6 +121,7 @@ class Transport:
             return msg["result"]
 
     def disconnect(self):
+        self.idle_checks = False
         p, self.process = self.process, None
         self.names = set()
         self.pending = b""

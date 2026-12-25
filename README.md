@@ -81,8 +81,10 @@ select a command, a different workspace or a verification policy.
    replacement. Handles expire when the file changes.
 2. Tiny checks paths and fingerprints. prod-code applies the prepared edits
    in the temporary tree and records a checkpoint. Tiny checks the resulting
-   content. The analyzers then check the changed files. If they need more than
-   5 seconds, the tests start beside them. An analyzer error rejects the
+   content. Tests can start immediately. Tiny looks for a ready analyzer
+   result before testing and waits up to five seconds afterwards. It skips
+   Rust analysis in temporary trees because indexing a fresh tree competes
+   with compilation. Rust tests still run. An analyzer error rejects the
    proposal unless the file has the same error at HEAD. Such errors are common
    in a new checkout, where no packages are installed. The status says if the
    analyzers gave no verdict before the tests ended.
@@ -95,8 +97,11 @@ select a command, a different workspace or a verification policy.
    proposal can name one. The status says if the name came from the request or
    the model. It applies to every selected project. If the changed packages have
    no such test, Tiny looks for it in the packages that use them. Whole-project
-   runs stay off. A command is stopped after 140 seconds, including the time to
-   compile a package in a new checkout.
+   runs stay off. With a prod-code client and worker that support idle limits,
+   a check stops after 60 seconds without progress. Output, CPU work and
+   supported I/O measurements count as progress. A command can run for up to
+   nine minutes and the workflow for ten. Older clients retain the 140-second
+   limit. An older worker with a newer client may only enforce the command cap.
 4. Changes to existing tests detected by filename or inline test markers receive
    `unverified`. This heuristic cannot recognize every test. When a Rust file
    keeps its test module in another file, Tiny protects that file and the `mod`

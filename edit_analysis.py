@@ -81,24 +81,30 @@ def added(code, changes):
 @contextmanager
 def analysis(code, changes):
     """Yield check(). It rejects a new error and returns whether there is a verdict yet."""
+    # A disposable Rust tree starts a full semantic index that outlives our
+    # deadline and competes with compilation. Keep checks for other languages.
+    selected = [c for c in changes if not (c.get("to") or c["path"]).endswith(".rs")]
+    if not selected:
+        yield lambda **_: False
+        return
     pool = ThreadPoolExecutor(max_workers=1)
-    job = pool.submit(added, code.lane(1), changes)
+    job = pool.submit(added, code.lane(1), selected)
 
     count = 0
 
-    def check():
+    def check(*, wait=True):
         nonlocal count
         count += 1
         started = time.monotonic()
         try:
-            problems = job.result(GRACE)
+            problems = job.result(GRACE if wait else 0)
         except (TimeoutError, TinyError, ValueError, KeyError, TypeError):
             return False
         finally:
             event("analyzer_wait", started, attempt=count, ok=job.done())
         if problems:
             raise Rejected("Analyzer errors: " + "; ".join(problems)[:1200])
-        return True
+        return len(selected) == len(changes)
 
     try:
         yield check

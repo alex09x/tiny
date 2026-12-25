@@ -6,16 +6,53 @@
 """The only write boundary in Tiny. The model cannot supply a workflow plan."""
 
 import hashlib
+import math
+import re
+import time
 
 from bridge import TinyError, reason, tool_input
 from edit_ops import Rejected, confined
 from history import Git
 
 
+def finish_check(code, reply, deadline):
+    """Collect one detached workflow on its original MCP connection. Never resubmit."""
+    run = None
+    while not reply.get("structuredContent") and not reply.get("isError"):
+        parts = reply.get("content") or []
+        if len(parts) != 1 or parts[0].get("type") != "text":
+            break
+        text = parts[0].get("text", "")
+        if run is None:
+            match = re.match(
+                r"code_workflow is still running after \d+s, as run `(run-\d+)`;", text
+            )
+            if not match:
+                break
+            run = match[1]
+        elif not text.startswith(f"code_workflow run `{run}` is still running,"):
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TinyError("Verification deadline expired while collecting the report")
+        wait = min(240, math.ceil(remaining))
+        reply = code.request(
+            "tools/call",
+            {"name": "code_run_result", "arguments": {"run": run, "wait_secs": wait}},
+            timeout=wait + 10,
+        )
+    return reply
+
+
 def call(code, action, args, *, seconds=24):
     code.start()
     if "code_workflow" not in code.names:
         raise TinyError("tiny edit requires prod-code 0.7.1 or later")
+    checking = action == "verify_changed"
+    if checking and getattr(code, "idle_checks", False) is True:
+        args = {**args, "timeout_secs": 540, "idle_timeout_secs": 60}
+        seconds = 600
+    deadline = time.monotonic() + seconds + 5
     request = {
         "structured": True,
         "max_bytes": 65536,
@@ -27,8 +64,10 @@ def call(code, action, args, *, seconds=24):
     reply = code.request(
         "tools/call",
         {"name": "code_workflow", "arguments": request},
-        timeout=max(45, seconds + 5),
+        timeout=min(250, seconds + 5) if checking else max(45, seconds + 5),
     )
+    if checking and "code_run_result" in code.names:
+        reply = finish_check(code, reply, deadline)
     result = reply.get("structuredContent") or {}
     steps = result.get("steps") or []
     if reply.get("isError") and not steps:

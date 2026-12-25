@@ -16,8 +16,7 @@ from edit_flow import call
 from history import Git
 
 NARROW = {"test file", "test files", "related tests", "test target"}
-# A new checkout compiles a Rust package from scratch. prod-code 0.7.2 ends a call after
-# 150 seconds, whatever limit the workflow asks for, and then returns no results.
+# Fallback for old clients without idle detection.
 TIMEOUT = 140
 TEST_FILE = re.compile(
     r"^tests?_|^spec_|(?:^|[._-])(?:test|tests|spec)\.|tests?\.(?:java|cs|swift)$"
@@ -79,6 +78,12 @@ def summary(value):
             f"{r.get('project', '?')} {r.get('language', '?')} {status} "
             f"({counts.get('passed', 0)} passed, {counts.get('failed', 0)} failed)"
         )
+        if r.get("stopped_by") == "idle_timeout_secs":
+            parts.append("No progress for 60 seconds")
+        elif r.get("stopped_by") == "timeout_secs":
+            parts.append("Command time limit reached")
+        if "idle-timeout-unsupported" in str(r.get("warnings", [])):
+            parts.append("Worker does not support the idle limit")
         if r.get("reason"):
             parts.append(str(r["reason"])[:220])
         elif status == "failed" and not named:
@@ -210,12 +215,12 @@ def is_test_file(name):
     return bool(folders & set(path.parts) or TEST_FILE.search(path.name))
 
 
-def requested(code, question):
+def requested(code, question, *, index=None):
     """Find a test that the user's request names."""
     words = [x for x in re.findall(r"\w+", question[:6000]) if CAMEL.search(x)]
     for name in dict.fromkeys(prefetch.names(question) + words[: prefetch.LIMIT]):
         try:
-            match = declared(code, name)
+            match = declared(index if index is not None else code, name)
             if match is None:
                 continue
             lines = (code.root / match.path).read_bytes().splitlines()[: match.line]

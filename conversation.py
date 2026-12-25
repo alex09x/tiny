@@ -78,7 +78,9 @@ def turn(args, root, servers, session, proxy, question, emit):
         raise TinyError("Edits need at least two turns")
     editor = None
     if writable:
-        editor = Proposals(root, test_name=args.test, question=question)
+        editor = Proposals(
+            root, test_name=args.test, question=question, index=servers.get("code")
+        )
     skills = None
     if (
         editor

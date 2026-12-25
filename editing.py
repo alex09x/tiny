@@ -130,7 +130,16 @@ def run_named(code, changes, name, source, emit):
 
 
 def verify_patch(
-    root, base, code, changes, test_name, emit, question="", suggested=None
+    root,
+    base,
+    code,
+    changes,
+    test_name,
+    emit,
+    question="",
+    suggested=None,
+    *,
+    index=None,
 ):
     tests = touched_tests(code.root, changes)
     if tests:
@@ -139,7 +148,7 @@ def verify_patch(
         return verify(code, changes, test_name)
     # A test that the request names has to pass, even if it already fails on HEAD.
     # Narrow checks can pass without it, so it runs first.
-    name = requested(code, question)
+    name = requested(code, question, index=index)
     named = name and run_named(code, changes, name, "named in the request", emit)
     if named and named.status == "failed":
         return named
@@ -163,8 +172,9 @@ def verify_patch(
 class Proposals:
     """A turn-scoped tool. Each call describes a complete patch against the same HEAD."""
 
-    def __init__(self, root, *, test_name=None, question=""):
+    def __init__(self, root, *, test_name=None, question="", index=None):
         self.root = root
+        self.index = index
         self.handles = {}
         self.summary = ""
         self.test_name = test_name
@@ -250,7 +260,7 @@ class Proposals:
         changes = written["changes"]
         paths = written["touched"]
         with analysis(code, changes) as analyzed:
-            analyzed()
+            analyzed(wait=False)
             report = verify_patch(
                 self.root,
                 self.base,
@@ -260,6 +270,7 @@ class Proposals:
                 emit,
                 self.question,
                 self.suggested,
+                index=self.index,
             )
             if not analyzed():
                 report = replace(
