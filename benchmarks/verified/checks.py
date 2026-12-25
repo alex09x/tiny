@@ -168,15 +168,21 @@ def failures(text):
     return names | detailed | (short - {key.split(":")[-1] for key in detailed})
 
 
+def visible_text(result):
+    # Some project configurations force ANSI colors even when stdout is a pipe.
+    # Keep the original receipt intact for the independent grading parser.
+    return re.sub(r"\x1b\[[0-9;:]*m", "", logs(result))
+
+
 def verdict(result, files):
     detail = "visible tests " + ", ".join(files)
-    text = logs(result)
+    text = visible_text(result)
     if result["rc"] and (module := missing_module(text)):
         before = result.get("baseline")
         if (
             before
             and before["rc"] == 0
-            and re.search(r"\b[1-9]\d* passed\b", logs(before))
+            and re.search(r"\b[1-9]\d* passed\b", visible_text(before))
         ):
             return Result(
                 "failed",
@@ -195,7 +201,7 @@ def verdict(result, files):
         old = result["baseline"]
 
         if old["rc"] in (0, 1):
-            current, previous = failures(text), failures(logs(old))
+            current, previous = failures(text), failures(visible_text(old))
             # A truncated summary may retain only the bare SymPy function.
             # Do not classify a change in log detail as a new failure.
             short = {name.split(":")[-1] for name in previous if ".py:test_" in name}

@@ -154,6 +154,28 @@ class Feedback(unittest.TestCase):
         self.assertTrue(new.retryable)
         self.assertEqual(new.status, "failed")
 
+    def test_colored_visible_summary_and_failures(self):
+        passed = result(0, "\x1b[32m\x1b[1m732 passed\x1b[0m\x1b[32m in 0.94s\x1b[0m\n")
+        bad = result(
+            1,
+            "\x1b[31mFAILED\x1b[0m tests/a.py::\x1b[1mtest_bug\x1b[0m - AssertionError\n",
+        )
+        ok = verdict(passed, ["tests/a.py"])
+        self.assertEqual(ok.status, "passed")
+        self.assertIn("732 passed", ok.detail)
+        fail = verdict({**bad, "baseline": passed}, ["tests/a.py"])
+        self.assertTrue(fail.retryable)
+        self.assertIn("tests/a.py::test_bug", fail.detail)
+        self.assertNotIn("\x1b", fail.detail)
+        old = verdict(
+            {**bad, "baseline": result(1, "FAILED tests/a.py::test_bug\n")}, []
+        )
+        self.assertFalse(old.retryable)
+        self.assertIn("Same failing tests", old.detail)
+        self.assertEqual(
+            verdict(result(0, "\x1b[32m0 passed\x1b[0m"), []).status, "unverified"
+        )
+
     def test_new_failure_next_to_old_one(self):
         before = result(1, "test_same F\n")
         now = result(1, "test_same F\ntest_new E\n")
