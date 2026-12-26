@@ -110,6 +110,20 @@ retries the model request once. The time includes the retry. When token
 usage is incomplete, `total` includes the turns that reported it,
 `complete` is false and `per_verified` stays empty.
 
+The first submission keeps its score and patch. If it misses a bug check,
+introduces a failure or loses its model connection before proposing a patch,
+Tiny can spend the remaining turns on one more submission. It needs at least
+three turns left. The new session sees the problem and, when small enough,
+the previous draft. It never sees grader output, hidden test names or the
+reference solution. It writes its own example and starts on the original
+checkout. Network errors during grading and pre-existing control failures
+alone do not trigger another submission.
+
+The `followup/` directory holds the alternative patch and score.
+`completed_on` is 1 or 2 for a confirmed result, otherwise null. Use
+the first score for single-submission comparisons. The cost per confirmed
+result includes both submissions. Replay grades only the supplied patch.
+
 After the answer, a separate container runs the benchmark evaluation on the
 base and another runs it on the candidate. A strict pass requires every
 `FAIL_TO_PASS` and `PASS_TO_PASS` test. The report records baseline failures,

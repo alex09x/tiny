@@ -53,6 +53,13 @@ def achieved(row):
     )
 
 
+def completed(row):
+    if achieved(row) or ("followup" in row and achieved(row["followup"])):
+        return "pass"
+    final = row.get("followup", row)
+    return "fail" if final["status"] == "pass" else final["status"]
+
+
 def known_usage(metrics, key):
     value = metrics.get(key)
     if isinstance(value, (float, int)):
@@ -80,7 +87,9 @@ def known_usage(metrics, key):
 
 def cost_to_result(rows):
     """Charge unsuccessful work too. Missing measurements never count as zero."""
-    count = sum(achieved(row) for row in rows)
+    tasks = len(rows)
+    count = sum(completed(row) == "pass" for row in rows)
+    rows = rows + [r["followup"] for r in rows if "followup" in r]
     retries = sum(r.get("metrics", {}).get("transport_retries", 0) for r in rows)
     costs = {}
     for key in (
@@ -117,6 +126,7 @@ def cost_to_result(rows):
         }
     return {
         "verified": count,
+        "tasks": tasks,
         "attempts": len(rows),
         "transport_retries": retries,
         "cost": costs,
@@ -127,7 +137,9 @@ def show_cost(summary):
     for model, data in summary.items():
         score = data["to_result"]
         print(
-            model, f"{score['verified']}/{score['attempts']} verified", file=sys.stderr
+            model,
+            f"{score['verified']}/{score['tasks']} verified in {score['attempts']} submissions",
+            file=sys.stderr,
         )
         if score["verified"]:
             print(

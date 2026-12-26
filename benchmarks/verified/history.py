@@ -25,7 +25,11 @@ def summarize(catalog, state=STATE):
             items = [read(f) for f in sorted(path.parent.glob("[0-9]*.json"))]
         counts = Counter(item["status"] for item in items)
         outcomes = [item for item in items if "achieved" in item]
-        confirmed = [item for item in outcomes if item["achieved"]]
+        confirmed = [
+            item
+            for item in outcomes
+            if item["achieved"] or item.get("completed_on") == 2
+        ]
         verified.update(item["instance_id"] for item in confirmed)
         for item in items:
             if item["status"] in ("pass", "fail", "no_patch"):

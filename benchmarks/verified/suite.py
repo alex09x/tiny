@@ -26,7 +26,8 @@ from bridge import TinyError
 
 from .checks import execute, logs, missing_module
 from .history import show, summarize
-from .review import achieved, review, show_cost
+from .recovery import submit
+from .review import achieved, completed, review, show_cost
 from .rounds import DIGEST, STATE, reserve, save
 
 SUFFIX = (
@@ -184,14 +185,7 @@ def attempt(item, *, steps, node, folder, details, replay):
             print(model, task_id, "image preparation failed", file=sys.stderr)
             return row
         try:
-            row = run_one(
-                item,
-                steps=steps,
-                node=node,
-                folder=folder,
-                details=details,
-                replay=replay,
-            )
+            row = submit(item, steps, node, folder, details, replay, run_one)
         finally:
             if receipt["owned"]:
                 try:
@@ -265,7 +259,9 @@ def run_one(item, *, steps, node, folder, details, replay):
         model,
         task_id,
         row["status"],
-        "verified" if row.get("achieved") else row.get("metrics", {}).get("stop", ""),
+        "confirmed"
+        if row.get("achieved")
+        else "local=" + row.get("metrics", {}).get("stop", "unknown"),
         row.get("metrics", {}).get("seconds"),
         file=sys.stderr,
         flush=True,
@@ -352,7 +348,7 @@ def run(args):
         "revision": revision,
         "steps": steps,
         "models": models,
-        "verification": "replay" if args.replay else "regression-v1",
+        "verification": "replay" if args.replay else "regression-v2",
         "repeat": args.repeat,
         "started": stamp,
         "effort": "medium",
@@ -384,8 +380,8 @@ def run(args):
     print(json.dumps(report) if args.json else str(folder / "run.json"))
     if not args.replay and not args.json:
         show_cost(report["review"])
-    states = {row["status"] for row in report["results"]}
-    if not args.replay and not all(achieved(row) for row in report["results"]):
-        states.add("fail")
+    states = {
+        row["status"] if args.replay else completed(row) for row in report["results"]
+    }
     if states != {"pass"}:
         raise SystemExit(2 if states & {"error", "invalid_base"} else 1)
