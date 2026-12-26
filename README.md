@@ -70,10 +70,9 @@ plugin takes its default worker from `prod-code status --json`. It uses the
 workers listed by `prod-code cluster --json` when a file needs a different
 language engine. An explicit single-worker pin stays in force. If the list
 is unavailable or inconsistent, the plugin stays on the default worker.
-It calls the Rust library shared with the prod-code CLI. That library is packaged as
-`prod-code-mcp` in v0.7.4. No MCP server or JSON-RPC is involved in code
-operations. The plugin and its engine version are pinned together. Updating
-the CLI alone does not update the engine. The KYB Journal still uses MCP.
+The plugin calls the Rust library in `prod-code-mcp` directly. Its revision
+is pinned in `native/Cargo.toml`. Rebuild the plugin to update the engine.
+The KYB Journal still uses MCP.
 
 Independent reads report completed steps on stderr. A waiting notice means
 the plugin is connected. It does not measure a remote compiler's progress.
@@ -138,9 +137,13 @@ Tiny never switches workers to repeat a command that may have started.
    the model. It applies to every selected project. If the changed packages have
    no such test, Tiny looks for it in the packages that use them. Whole-project
    runs stay off. The plugin allows up to nine minutes per test command
-   and ten minutes per verification workflow. The pinned engine does not
-   report per-command idle time. Read-only workflows can take up to one
-   minute per independent step.
+   and ten minutes per verification workflow. When the selected gateway
+   reports version 0.8.0 or later, Tiny also asks it to stop a test command
+   after a minute without progress. Output, CPU time and disk activity
+   count. A connection notice
+   alone doesn't reset the timer. The worker checks periodically, so a stop
+   can take a few extra seconds. Older gateways keep the command limit.
+   Read-only workflows can take up to one minute per independent step.
 4. Changes to existing tests detected by filename or inline test markers receive
    `unverified`. This heuristic cannot recognize every test. When a Rust file
    keeps its test module in another file, Tiny protects that file and the `mod`

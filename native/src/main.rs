@@ -123,14 +123,14 @@ async fn run(remote: SocketAddr, root: &Path, id: u64, op: &str, mut args: Value
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let root = env::current_dir()?.canonicalize()?;
-    let remote = match route::select(&root) {
-        Ok(remote) => remote,
+    let (remote, idle_checks) = match route::select(&root) {
+        Ok(selected) => selected,
         Err(error) => {
             send(json!({"event":"unavailable","reason":"placement"}))?;
             return Err(error);
         }
     };
-    send(json!({"event":"ready","abi":1,"tools":TOOLS,"idle_checks":false}))?;
+    send(json!({"event":"ready","abi":1,"tools":TOOLS,"idle_checks":idle_checks}))?;
     let mut last = 0;
     for line in io::stdin().lock().lines() {
         let packet: Value = serde_json::from_str(&line?)?;

@@ -56,7 +56,20 @@ fn policy(nodes: &[SocketAddr]) -> NodePolicy {
     }
 }
 
-pub fn select(root: &Path) -> Result<SocketAddr> {
+// The selected gateway can lag behind the installed CLI during a rollout.
+// A check moved to an older worker can also report idle-timeout-unsupported.
+fn supports_idle(state: &Value) -> bool {
+    let Some(version) = state["version"].as_str() else {
+        return false;
+    };
+    let mut parts = version.split('.').map(str::parse::<u32>);
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(_)), None) => (major, minor) >= (0, 8),
+        _ => false,
+    }
+}
+
+pub fn select(root: &Path) -> Result<(SocketAddr, bool)> {
     let cli = env::var_os("TINY_PROD_CODE_CLI").context("Missing host CLI")?;
     ensure!(Path::new(&cli).is_absolute(), "Expected absolute CLI path");
     let status = Command::new(&cli)
@@ -118,13 +131,25 @@ pub fn select(root: &Path) -> Result<SocketAddr> {
         ..Default::default()
     });
     cluster::set_routing_with_policy(nodes, id.base.unwrap_or(id.name), policy);
-    Ok(remote)
+    Ok((remote, supports_idle(&state)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn use_the_selected_gateway_version_for_idle_checks() {
+        for version in ["0.8.0", "0.8.1", "0.10.0", "1.0.0"] {
+            assert!(supports_idle(&json!({"version": version})));
+        }
+        for version in ["0.7.4", "0.7.5", "", "unknown", "0.8", "0.8.0-rc1"] {
+            assert!(!supports_idle(&json!({"version": version})));
+        }
+        assert!(!supports_idle(&json!({"client_version": "0.8.0"})));
+    }
+
     #[test]
     fn a_default_can_use_a_different_language_worker() {
         let a = SocketAddr::from(([127, 0, 0, 1], 101));
