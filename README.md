@@ -153,8 +153,9 @@ Tiny never switches workers to repeat a command that may have started.
    receives `unverified`. A fix with incomplete checks stays open for a
    more specific test. New failures can trigger a corrected proposal in the
    same conversation, with the original reads and diagnostics. Each proposal
-   describes the entire patch against HEAD. A repeated identical proposal stops
-   the repair loop.
+   describes the entire patch against HEAD. If the locked regression still
+   fails, Tiny skips the first duplicate and returns the failure so the model
+   can try a different approach. A second duplicate stops the repair loop.
 
 The host reports paths and test status on stderr. For a single request that
 produces a patch, exit 0 means the selected checks passed, 2 means incomplete

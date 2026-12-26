@@ -132,6 +132,7 @@ class Proof:
         self.before = None
         self.current = None
         self.reminders = 0
+        self.redirected = False
         self.offered_summary = False
 
     def review(self, status, reuse=False):
@@ -161,6 +162,21 @@ class Proof:
         ):
             return editor.summary
         return answer
+
+    def redirect_repeat(self, report):
+        """Give a failed fix one chance to change direction without running it twice."""
+        if self.redirected or self.state != "red" or not self.locked:
+            return None
+        if not report or report.status != "failed" or not report.retryable:
+            return None
+        self.redirected = True
+        return (
+            "This proposal was already tested. Latest failure: "
+            + report.detail[:450]
+            + "\nInspect the implementation and an existing example before retrying. "
+            "Find the assumption that failed. Submit a different complete fix or explain the blocker. "
+            "The regression is locked. Repeating a previous draft again stops the repair."
+        )
 
     def retry_text(self, editor, messages, answer, left):
         if editor.stop or not (editor.open or self.required):

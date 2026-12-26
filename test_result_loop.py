@@ -149,6 +149,7 @@ class ResultLoop(unittest.TestCase):
         proxy = Mock()
         proxy.complete.side_effect = [
             reply(proposed(repro=SOURCE)),
+            reply(proposed("2")),
             reply(answer="All done."),
             reply(proposed("3")),
             reply(answer="ACCEPT"),
@@ -187,7 +188,8 @@ class ResultLoop(unittest.TestCase):
         self.assertEqual(editor.data, b"fixed")
         self.assertEqual(editor.stop, "verified")
         self.assertEqual(editor.proof.state, "green")
-        self.assertEqual(proxy.complete.call_count, 4)
+        self.assertEqual(proxy.complete.call_count, 5)
+        self.assertIn("already tested", str(proxy.complete.call_args))
         self.assertIn("every requested behavior", str(proxy.complete.call_args))
         self.assertIn("reply only ACCEPT", str(proxy.complete.call_args))
         self.assertIn("2 != 3", str(proxy.complete.call_args))

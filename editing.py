@@ -237,6 +237,9 @@ class Proposals:
                 self.report = self.data = None
             self.stop = None
             if key in self.seen:
+                if guidance := self.proof.redirect_repeat(self.report):
+                    emit("  Repeated fix · skipped without running checks")
+                    return guidance
                 self.closed = True
                 self.stop = "unchanged"
                 return (
