@@ -19,6 +19,7 @@ from benchmarks import commit, git
 from benchmarks.verified.checks import choose, verdict
 from benchmarks.verified.review import review
 from benchmarks.verified.suite import grade
+from benchmarks.verified.suite import verdict as external_verdict
 from bridge import TinyError
 
 
@@ -27,6 +28,49 @@ def result(rc, text):
 
 
 class Feedback(unittest.TestCase):
+    def test_crashed_base_keeps_candidate_score_without_inventing_a_baseline(self):
+        parser = SimpleNamespace(
+            PARSER_REGISTRY={
+                "suite": lambda text, _: (
+                    {"test_one": "PASSED"} if "collected" in text else {}
+                )
+            }
+        )
+        task = {
+            "image": "test",
+            "eval_script": "",
+            "log_parser": "suite",
+            "FAIL_TO_PASS": ["test_one"],
+            "PASS_TO_PASS": [],
+        }
+
+        def receipt(body):
+            return dict(
+                result(
+                    0,
+                    "Applied patch\n>>>>> Start Test Output\n"
+                    + body
+                    + "\n>>>>> End Test Output",
+                ),
+                sha="hash",
+            )
+
+        crash = receipt("TypeError: a failure before test discovery")
+        with (
+            patch.dict(sys.modules, {"swebench.harness.log_parsers": parser}),
+            patch(
+                "benchmarks.verified.suite.execute",
+                side_effect=[crash, receipt("collected"), crash],
+            ),
+        ):
+            baseline = grade(task, b"", "node")
+            candidate = grade(task, b"patch", "node")
+            self.assertTrue(baseline["no_test_report"])
+            self.assertFalse(candidate["missing_fixes"])
+            self.assertEqual(external_verdict(baseline, candidate), "invalid_base")
+            with self.assertRaisesRegex(TinyError, "No tests found"):
+                grade(task, b"broken", "node")
+
     def test_unavailable_module_in_grader_names_the_stage(self):
         parser = SimpleNamespace(PARSER_REGISTRY={"suite": lambda *_: {}})
         task = {

@@ -91,9 +91,12 @@ def grade(task, patch, node):
     if not targets.intersection(parsed) and (module := missing_module(body)):
         stage = "Candidate" if patch else "Baseline"
         raise TinyError(stage + " grade missing module: " + module)
-    if not parsed:
+    if patch and not parsed:
         raise TinyError("No tests found in grade")
     result = measure(task, parsed)
+    if not patch and not parsed:
+        # A crash before collection must not prevent grading the submitted patch.
+        result["no_test_report"] = True
     result["sha"] = receipt["sha"]
     result["network_error_seen"] = any(
         x in body
@@ -136,7 +139,7 @@ def measure(task, parsed):
 
 
 def verdict(base, result):
-    if not base["missing_fixes"]:
+    if base.get("no_test_report") or not base["missing_fixes"]:
         return "invalid_base"
     if not result["missing_fixes"] and not result["missing_regressions"]:
         return "pass"
@@ -236,11 +239,12 @@ def run_one(item, *, steps, node, folder, details, replay):
                 status=verdict(base, result),
                 grade_seconds=round(time.monotonic() - then, 3),
             )
-            row["new_failures"] = sorted(
-                test
-                for key in ("missing_fixes", "missing_regressions")
-                for test in set(result[key]) - set(base[key])
-            )
+            if not base.get("no_test_report"):
+                row["new_failures"] = sorted(
+                    test
+                    for key in ("missing_fixes", "missing_regressions")
+                    for test in set(result[key]) - set(base[key])
+                )
     except (
         OSError,
         ValueError,
