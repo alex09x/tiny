@@ -95,7 +95,7 @@ def turn(args, root, servers, session, proxy, question, emit):
 
             from benchmarks.verified.checks import visible
 
-            editor.benchmark_check = partial(visible, required=[])
+            editor.benchmark_check = partial(visible, required=[], baselines={})
             editor.proof.required = True
     skills = None
     if (

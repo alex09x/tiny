@@ -141,6 +141,70 @@ class Checks(unittest.TestCase):
                 run.call_args.args[0], ["docker", "image", "rm", "--no-prune", ident]
             )
 
+    def test_baseline_reuse_never_skips_a_patch_or_changes_the_verdict(self):
+        from benchmarks.verified.checks import check_files
+        from benchmarks.verified.worker import check_visible
+
+        config = {
+            "node": "worker",
+            "snapshot": "base",
+            "image": "swebench/sweb.eval.x86_64.demo-1:latest",
+        }
+        image = "sha256:" + "f" * 64
+        cache = {}
+        runs = []
+
+        def check(job, patch, node):
+            return check_visible(job, patch)
+
+        def run(job, patch, *, image_id):
+            runs.append((patch, image_id))
+            return {"rc": 1, "log": "placeholder"}
+
+        with (
+            patch("benchmarks.verified.checks.execute", side_effect=check),
+            patch(
+                "benchmarks.verified.worker.inspect", return_value={"Id": image}
+            ) as inspect,
+            patch("benchmarks.verified.worker.run", side_effect=run),
+        ):
+            a = check_files(config, ["test_a.py"], b"first", cache)
+            b = check_files(config, ["test_a.py"], b"second", cache)
+            self.assertEqual(a["baseline"], b["baseline"])
+            self.assertEqual(
+                runs, [(b"first", image), (b"", image), (b"second", image)]
+            )
+            check_files(config, ["test_b.py"], b"second", cache)
+            check_files(
+                {**config, "snapshot": "other"}, ["test_a.py"], b"second", cache
+            )
+            inspect.return_value = {"Id": "sha256:" + "1" * 64}
+            check_files(config, ["test_a.py"], b"second", cache)
+            self.assertEqual(len(runs), 9)
+            self.assertEqual(runs[-1], (b"", inspect.return_value["Id"]))
+
+    def test_only_known_baseline_is_reused(self):
+        from benchmarks.verified.checks import check_files
+
+        config = {"node": "node", "snapshot": "base", "image": "image"}
+        result = {"rc": 1, "reuse_baseline": True, "image_id": "unexpected"}
+        with (
+            patch("benchmarks.verified.checks.execute", return_value=result),
+            self.assertRaisesRegex(TinyError, "Mismatched baseline"),
+        ):
+            check_files(config, ["test_x.py"], b"fix", {})
+        cache = {}
+        with patch(
+            "benchmarks.verified.checks.execute",
+            return_value={
+                "rc": 1,
+                "baseline": {"rc": 4, "log": "error"},
+                "image_id": "id",
+            },
+        ):
+            check_files(config, ["test_x.py"], b"fix", cache)
+        self.assertFalse(cache)
+
     def test_medium_and_model_pin_for_verified_only(self):
         with (
             patch("agent.credential", return_value="fake"),

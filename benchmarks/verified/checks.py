@@ -226,7 +226,27 @@ def verdict(result, files):
     return Result("unverified", "No confirmed passes in " + detail)
 
 
-def visible(code, changes, patch, name, *, required=None):
+def check_files(config, files, patch, baselines):
+    """Reuse only the unmodified side of a comparison within this question."""
+    key = (config["node"], config["snapshot"], config["image"], tuple(files))
+    prior = baselines.get(key) if baselines is not None else None
+    job = {"image": config["image"], "files": files}
+    if prior:
+        job["baseline_image"] = prior[0]
+    result = execute(job, patch, config["node"])
+    if result.get("reuse_baseline"):
+        if not prior or result.get("image_id") != prior[0]:
+            raise TinyError("Mismatched baseline receipt")
+        result["baseline"] = prior[1]
+        print("  Reused HEAD comparison", file=sys.stderr)
+    elif baselines is not None and "baseline" in result:
+        base = result["baseline"]
+        if base["rc"] in (0, 1) and len(base["log"]) <= 1_000_000:
+            baselines[key] = (result["image_id"], base)
+    return result
+
+
+def visible(code, changes, patch, name, *, required=None, baselines=None):
     """The identity and runner are set outside the model and outside the checkout."""
     config = json.loads(os.environ["TINY_VERIFIED_CASE"])
     if git(code.root, "rev-parse", "HEAD").decode().strip() != config["snapshot"]:
@@ -245,9 +265,7 @@ def visible(code, changes, patch, name, *, required=None):
         print(f"  Visible checks · {len(files)} test files", file=sys.stderr)
         start = time.monotonic()
         try:
-            result = execute(
-                {"image": config["image"], "files": files}, patch, config["node"]
-            )
+            result = check_files(config, files, patch, baselines)
         finally:
             trace_time("visible_tests", start)
         report = verdict(result, files)

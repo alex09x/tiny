@@ -121,6 +121,7 @@ def diagnostics(log):
     )
     visible = re.findall(r"^  Visible checks · (\d+) test files$", log, re.MULTILINE)
     if visible:
+        info["baseline_reuses"] = log.splitlines().count("  Reused HEAD comparison")
         info["visible_checks"] = len(visible)
         info["visible_files"] = int(visible[-1])
         count = re.search(r"\((\d+) passed\)", detail or "")

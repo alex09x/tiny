@@ -65,10 +65,14 @@ def manage(task):
     return {"removed": p.returncode == 0}
 
 
-def command(job, patch):
+def command(job, patch, *, image_id=None):
     image = job["image"]
     if not re.fullmatch(IMAGE, image):
         raise ValueError("Unexpected benchmark image")
+    if image_id is not None:
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+            raise ValueError("Invalid image identity")
+        image = image_id
     argv = [
         "docker",
         "run",
@@ -123,8 +127,8 @@ exec python -m pytest -q -rA --tb=short -- "$@"
     return argv, script
 
 
-def run(job, patch):
-    args, body = command(job, patch)
+def run(job, patch, *, image_id=None):
+    args, body = command(job, patch, image_id=image_id)
     result = subprocess.run(
         args,
         input=body,
@@ -140,13 +144,31 @@ def run(job, patch):
     }
 
 
+def check_visible(job, patch):
+    # Resolve the tag once. Both containers have to use the very same image.
+    if not re.fullmatch(IMAGE, job["image"]):
+        raise ValueError("Unexpected benchmark image")
+    found = inspect(job["image"])
+    if not found:
+        raise RuntimeError("Missing benchmark image")
+    fingerprint = found["Id"]
+    result = run(job, patch, image_id=fingerprint)
+    result["image_id"] = fingerprint
+    if result["rc"] in (1, 2, 4):
+        if job.get("baseline_image") == fingerprint:
+            result["reuse_baseline"] = True
+        else:
+            result["baseline"] = run(job, b"", image_id=fingerprint)
+    return result
+
+
 if __name__ == "__main__":
     task = json.loads(Path("job.json").read_text())
     diff = base64.b64decode(task.pop("diff"))
     if task.get("action"):
         result = {**manage(task), "sha": hashlib.sha256(diff).hexdigest()}
+    elif task.get("files"):
+        result = check_visible(task, diff)
     else:
         result = run(task, diff)
-    if task.get("files") and result["rc"] in (1, 2, 4):
-        result["baseline"] = run(task, b"")
     Path("result.json").write_text(json.dumps(result))
