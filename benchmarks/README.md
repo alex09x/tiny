@@ -105,6 +105,11 @@ too. A missing measurement or zero confirmed solutions leaves the ratio
 empty. Seconds measure the harness, including its checks. Image setup
 and independent grading are outside that timer. Concurrent tasks overlap.
 
+If the proxy drops a stream, Tiny discards its partial tool calls and
+retries the model request once. The time includes the retry. When token
+usage is incomplete, `total` includes the turns that reported it,
+`complete` is false and `per_verified` stays empty.
+
 After the answer, a separate container runs the benchmark evaluation on the
 base and another runs it on the candidate. A strict pass requires every
 `FAIL_TO_PASS` and `PASS_TO_PASS` test. The report records baseline failures,

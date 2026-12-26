@@ -213,19 +213,12 @@ class Proposals:
                 return "No change. " + str(exc)
         if self.closed:
             return "No further change accepted. Report the last host result."
-        if self.stop == "verified":
-            # A revision must earn its own result before it can be delivered.
-            self.stop = self.report = self.data = None
         try:
             plan = proposal(text)
             description = plan.pop("summary", "")
             intent = plan.pop("intent", None)
-            if (
-                self.require_intent
-                and not intent
-                and not self.proof.required
-                and not self.benchmark_check
-            ):
+            missing = self.require_intent and not intent
+            if missing and not (self.proof.required or self.benchmark_check):
                 raise Rejected(
                     "Choose intent=fix with repro for a bug, or intent=change for a feature."
                 )
@@ -233,8 +226,14 @@ class Proposals:
                 intent, plan.pop("repro", None), bool(self.benchmark_check)
             )
             self.attempts += 1
-            key = json.dumps(plan, sort_keys=True)
-            key += repr(self.proof.current)
+            key = json.dumps(plan, sort_keys=True) + repr(self.proof.current)
+            if self.stop == "verified" and key in self.seen:
+                self.closed = True
+                return (
+                    self.status()
+                    + "\nRepeated revision skipped. Keep the last verified patch."
+                )
+            self.stop = None
             if key in self.seen:
                 self.closed = True
                 self.stop = "unchanged"
@@ -242,6 +241,8 @@ class Proposals:
                     "Unchanged proposal skipped. Stop and report the previous result."
                 )
             self.seen.add(key)
+            if self.report and self.report.status == "passed":
+                self.report = self.data = None
             self.suggested = plan.pop("test", None)
             if self.base is None:
                 self.base = (
@@ -254,6 +255,8 @@ class Proposals:
                 code.unsupported = self.unsupported
                 self.evaluate(code, plan, emit)
         except (TinyError, OSError, ValueError, KeyError, TypeError) as exc:
+            if self.stop == "verified":
+                return "Revision rejected. Previous verified patch retained."
             self.error = (
                 clean(str(exc))[:700]
                 if isinstance(exc, TinyError)
@@ -335,17 +338,7 @@ class Proposals:
             failure = self.proof.check(
                 code, data, paths, bool(self.benchmark_check), emit
             )
-            if failure is not None:
-                report = replace(
-                    failure,
-                    detail=failure.detail
-                    + "\nOther checks: "
-                    + report.status
-                    + " "
-                    + report.detail[:250],
-                )
-            elif report.status != "passed":
-                report = replace(report, retryable=True)
+            report = self.proof.combine(report, failure)
             emit("  Regression · " + self.proof.receipt())
         self.paths, self.report, self.data = paths, report, data
         if report.retryable:

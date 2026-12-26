@@ -53,9 +53,35 @@ def achieved(row):
     )
 
 
+def known_usage(metrics, key):
+    value = metrics.get(key)
+    if isinstance(value, (float, int)):
+        return value
+    timeline = metrics.get("timeline", [])
+    if key == "turns" and timeline:
+        return len(timeline)
+    field = {"tokens": "total", "input": "inp", "output": "out", "cached": "cache"}.get(
+        key
+    )
+    if field:
+        values = [step[field] for step in timeline if isinstance(step.get(field), int)]
+        if values:
+            return sum(values)
+    if key == "new_input":
+        values = [
+            step["inp"] - step["cache"]
+            for step in timeline
+            if "inp" in step and "cache" in step
+        ]
+        if values:
+            return sum(values)
+    return None
+
+
 def cost_to_result(rows):
     """Charge unsuccessful work too. Missing measurements never count as zero."""
     count = sum(achieved(row) for row in rows)
+    retries = sum(r.get("metrics", {}).get("transport_retries", 0) for r in rows)
     costs = {}
     for key in (
         "turns",
@@ -71,15 +97,30 @@ def cost_to_result(rows):
         "tools_seconds",
     ):
         value = measured(rows, key)
+        observed = [known_usage(row.get("metrics", {}), key) for row in rows]
+        known = [number for number in observed if number is not None]
         unit = None
-        if count and value["reported"] == len(rows):
+        unmetered = retries and key in {
+            "tokens",
+            "input",
+            "cached",
+            "new_input",
+            "output",
+        }
+        if count and value["reported"] == len(rows) and not unmetered:
             unit = round(value["sum"] / count, 3)
         costs[key] = {
             "reported": value["reported"],
-            "total": value["sum"],
+            "total": round(sum(known), 3) if known else None,
+            "complete": not unmetered and value["reported"] == len(rows),
             "per_verified": unit,
         }
-    return {"verified": count, "attempts": len(rows), "cost": costs}
+    return {
+        "verified": count,
+        "attempts": len(rows),
+        "transport_retries": retries,
+        "cost": costs,
+    }
 
 
 def show_cost(summary):

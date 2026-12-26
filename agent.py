@@ -5,7 +5,6 @@
 
 """Single-question loop. No shell, persistent history, or model-selected endpoint."""
 
-import http.client
 import json
 import os
 import subprocess
@@ -15,6 +14,7 @@ from pathlib import Path
 
 import cache_report
 import compact as grouped
+import model_stream
 import prefetch
 from bridge import TOOLS, Server, TinyError, clean, preview
 from timing import Timings
@@ -120,8 +120,7 @@ def credential():
     raise TinyError("Set TINY_API_KEY for the local proxy")
 
 
-class Busy(TinyError):
-    pass
+Busy = model_stream.Busy
 
 
 class Proxy:
@@ -133,27 +132,7 @@ class Proxy:
         self.catalog = None
 
     def request(self, path, body=None):
-        conn = http.client.HTTPConnection("127.0.0.1", 8317, timeout=90)
-        try:
-            conn.request(
-                "GET" if body is None else "POST",
-                "/v1/" + path,
-                body=None if body is None else json.dumps(body).encode(),
-                headers={
-                    "Authorization": "Bearer " + self.key,
-                    "Content-Type": "application/json",
-                },
-            )
-            response = conn.getresponse()
-            if response.status in (429, 503):
-                raise Busy(f"Local proxy returned HTTP {response.status}")
-            if response.status != 200:
-                raise TinyError(f"Local proxy returned HTTP {response.status}")
-            return json.loads(response.read(2_000_000))
-        except (http.client.HTTPException, OSError, ValueError):
-            raise TinyError("Local proxy unavailable or invalid response") from None
-        finally:
-            conn.close()
+        return model_stream.request(self.key, path, body)
 
     def complete(self, messages, *, final=False):
         try:
@@ -168,6 +147,7 @@ class Proxy:
         body = {"model": self.model, "messages": messages, "stream": False}
         if self.model in LOCAL_CLAUDE:
             body["reasoning_effort"] = "low"
+            body.update(stream=True, stream_options={"include_usage": True})
         # A single answer-only call has no prefix to preserve.
         if not final or any(m["role"] == "tool" for m in messages):
             body["tools"] = self.catalog or [schema("run", notes=self.notes)]

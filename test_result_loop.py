@@ -143,6 +143,22 @@ class ResultLoop(unittest.TestCase):
         self.assertIn("2 != 3", str(proxy.complete.call_args))
         self.assertEqual(git(self.root, "status", "--porcelain"), b"")
 
+    def test_duplicate_review_cannot_lose_a_verified_candidate(self):
+        editor = self.editor
+
+        def evaluate(*args):
+            editor.report = Result("passed", "ok")
+            editor.proof.state = "green"
+            editor.data = b"checked"
+
+        raw = proposed(repro=SOURCE)["function"]["arguments"]
+        with patch.object(editor, "evaluate", side_effect=evaluate) as check:
+            editor(raw, Mock())
+            editor(raw, Mock())
+        check.assert_called_once()
+        self.assertEqual(editor.stop, "verified")
+        self.assertEqual(editor.data, b"checked")
+
     def test_unverified_result_cannot_finish_or_repeat_forever(self):
         editor = self.editor
         editor.benchmark_check = Mock(

@@ -243,6 +243,16 @@ class Proof:
             detail="Locked regression on patch: " + result.detail[:400],
         )
 
+    def combine(self, report, failure):
+        if failure is None:
+            return (
+                report if report.status == "passed" else replace(report, retryable=True)
+            )
+        return replace(
+            failure,
+            detail=f"{failure.detail}\nOther checks: {report.status} {report.detail[:250]}",
+        )
+
     def receipt(self):
         if not self.locked:
             return self.state
