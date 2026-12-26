@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -43,6 +44,32 @@ class Experiment(unittest.TestCase):
                 None,
             )
         )
+
+    def test_zipped_batch_closes_pool_on_its_calling_thread(self):
+        closed = []
+
+        class Pool(ThreadPoolExecutor):
+            def shutdown(self, *args, **kwargs):
+                closed.append(threading.get_ident())
+                return super().shutdown(*args, **kwargs)
+
+        self.code.call.return_value = "read"
+        commands = [action("code", "definition", symbol="item")]
+        with patch("batch.ThreadPoolExecutor", Pool):
+            replies = batch(
+                self.w,
+                {"code": self.code},
+                commands,
+                1,
+                lambda _: None,
+                False,
+                invoke,
+                None,
+            )
+            # zip stops on the finite left side. A suspended generator would
+            # leave the executor for whichever thread collects it later.
+            self.assertEqual(len(list(zip(commands, replies))), 1)
+            self.assertEqual(closed, [threading.get_ident()])
 
     def test_independent_reads_overlap_and_stay_in_order(self):
         barrier = threading.Barrier(2, timeout=3)

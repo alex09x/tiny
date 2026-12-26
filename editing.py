@@ -233,6 +233,8 @@ class Proposals:
                     self.status()
                     + "\nRepeated revision skipped. Keep the last verified patch."
                 )
+            if self.stop == "verified":
+                self.report = self.data = None
             self.stop = None
             if key in self.seen:
                 self.closed = True
@@ -241,8 +243,6 @@ class Proposals:
                     "Unchanged proposal skipped. Stop and report the previous result."
                 )
             self.seen.add(key)
-            if self.report and self.report.status == "passed":
-                self.report = self.data = None
             self.suggested = plan.pop("test", None)
             if self.base is None:
                 self.base = (

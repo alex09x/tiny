@@ -37,6 +37,7 @@ def batch(work, servers, calls, turn, emit, trace, invoke, writer):
     lanes = {}
     jobs = {}
     entries = []
+    replies = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         for call in calls:
             try:
@@ -76,4 +77,7 @@ def batch(work, servers, calls, turn, emit, trace, invoke, writer):
                     emit(f"  ✓ {clean(k[0])} · {duration:.2f}s · {len(data)} chars")
                 return data
 
-            yield work.handle(call, result, turn, emit, trace)
+            replies.append(work.handle(call, result, turn, emit, trace))
+    # Close on the submitting thread. A caller can zip or discard these
+    # results without deferring executor shutdown to a worker's GC pass.
+    return replies
