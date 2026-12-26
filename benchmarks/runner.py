@@ -113,6 +113,9 @@ def diagnostics(log):
     if proof:
         stop, state_of_probe, attempts = proof[-1]
         info.update(stop=stop, reproduction=state_of_probe, proposals=int(attempts))
+        info["deferred_checks"] = log.splitlines().count(
+            "  Project checks deferred · regression still fails"
+        )
     info["transport_retries"] = log.splitlines().count(
         "  Model retry · no complete reply"
     )

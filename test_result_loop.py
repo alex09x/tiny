@@ -191,6 +191,8 @@ class ResultLoop(unittest.TestCase):
         self.assertIn("every requested behavior", str(proxy.complete.call_args))
         self.assertIn("reply only ACCEPT", str(proxy.complete.call_args))
         self.assertIn("2 != 3", str(proxy.complete.call_args))
+        editor.benchmark_check.assert_called_once()
+        self.assertEqual(editor.benchmark_check.call_args.args[2], b"fixed")
         self.assertEqual(git(self.root, "status", "--porcelain"), b"")
 
     def test_only_an_explicit_confirmation_reuses_the_offered_summary(self):
@@ -297,6 +299,27 @@ class ResultLoop(unittest.TestCase):
         self.assertTrue(editor.closed)
         self.assertEqual(editor.stop, "unchanged")
         self.assertNotIn("Adjust", editor.proof.incomplete(editor, "Adjust", False))
+
+    def test_inconclusive_regression_cannot_skip_or_pass_project_checks(self):
+        proof = self.editor.proof
+        run = Mock(return_value=Result("passed", "ok"))
+        msg = "  Project checks deferred · regression still fails"
+        events = []
+        unknown = Result("unverified", "runner missing", True)
+        with patch.object(proof, "check", return_value=unknown):
+            result = proof.verify_candidate(
+                Mock(), b"patch", [], True, events.append, run
+            )
+        self.assertEqual(result.status, "unverified")
+        self.assertTrue(result.retryable)
+        run.assert_called_once()
+        self.assertNotIn(msg, events)
+        self.assertEqual(
+            diagnostics(msg + "\n  Fix result · budget · red · 2 attempts")[
+                "deferred_checks"
+            ],
+            1,
+        )
 
     def test_no_hidden_input_and_no_arbitrary_runner(self):
         job = {"image": "swebench/sweb.eval.x86_64.demo-1:latest", "probe": True}

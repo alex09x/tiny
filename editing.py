@@ -301,26 +301,37 @@ class Proposals:
                 control.unsupported = code.unsupported
                 self.proof.establish(control, bool(self.benchmark_check), emit)
         written = apply(code, draft)
-        changes = written["changes"]
-        paths = written["touched"]
-        # The temporary regression only exists during the separate proof run.
-        # Keep user-selected tests and ordinary affected checks independent.
-        suggested = self.suggested
-        locked = self.proof.locked
-        if locked and locked.source and suggested in (locked.name, locked.path):
-            suggested = None
+        changes, paths = written["changes"], written["touched"]
+        data = diff(code.root, written)
+        if self.proof.required:
+            report = self.proof.verify_candidate(
+                code,
+                data,
+                paths,
+                bool(self.benchmark_check),
+                emit,
+                lambda: self.project_checks(code, changes, data, emit),
+            )
+        else:
+            report = self.project_checks(code, changes, data, emit)
+        if diff(code.root, written) != data:
+            raise Rejected("Patch changed during checks")
+        clean_base(self.root, self.base, draft)
+        self.paths, self.report, self.data = paths, report, data
+        if report.retryable:
+            emit("  Repair requested · " + report.detail)
+            call(code, "rollback", {"checkpoint": written["checkpoint"]})
+
+    def project_checks(self, code, changes, data, emit):
+        suggested = self.proof.project_selector(self.suggested)
         with analysis(code, changes) as analyzed:
             analyzed(wait=False)
             if self.benchmark_check:
                 if touched_tests(code.root, changes):
                     report = Result("unverified", "Existing test changed")
                 else:
-                    report = self.benchmark_check(
-                        code,
-                        changes,
-                        diff(code.root, written),
-                        self.test_name or suggested,
-                    )
+                    selector = self.test_name or suggested
+                    report = self.benchmark_check(code, changes, data, selector)
             else:
                 report = verify_patch(
                     self.root,
@@ -337,18 +348,7 @@ class Proposals:
                 report = replace(
                     report, detail=report.detail + " · no analyzer verdict"
                 )
-        data = diff(code.root, written)
-        clean_base(self.root, self.base, draft)
-        if self.proof.required:
-            failure = self.proof.check(
-                code, data, paths, bool(self.benchmark_check), emit
-            )
-            report = self.proof.combine(report, failure)
-            emit("  Regression · " + self.proof.receipt())
-        self.paths, self.report, self.data = paths, report, data
-        if report.retryable:
-            emit("  Repair requested · " + report.detail)
-            call(code, "rollback", {"checkpoint": written["checkpoint"]})
+        return report
 
     def status(self):
         return (

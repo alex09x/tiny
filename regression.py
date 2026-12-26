@@ -10,12 +10,13 @@ import ast
 import hashlib
 import re
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from bridge import clean
 from edit_checks import Result, is_test_file, verify
-from edit_flow import apply, diff, prepared
+from edit_flow import apply, call, diff, prepared
 from edit_ops import Rejected, confined, path_name
 from timing import trace_time
 
@@ -63,7 +64,7 @@ class Witness:
             raise Rejected("Name an existing test file and test or supply repro.source")
         return cls(path, name, source)
 
-    def install(self, code, benchmark):
+    def install(self, code, benchmark, *, cleanup=None):
         target = confined(code.root, self.path)
         if not self.source:
             if not target.is_file():
@@ -80,6 +81,10 @@ class Witness:
         )
         edit = {"op": "create_file", "path": self.path, "text": text}
         written = apply(code, prepared(code, {"edits": [edit]}))
+        if cleanup is not None:
+            cleanup.callback(
+                call, code, "rollback", {"checkpoint": written["checkpoint"]}
+            )
         if written["touched"] != [self.path] or target.read_bytes() != text.encode():
             raise Rejected("The reproduction file differs from the proposal")
         return written["changes"], diff(code.root, written) if benchmark else b""
@@ -237,8 +242,11 @@ class Proof:
 
                 result = run_probe(code, data + self.overlay)
             else:
-                changes, _ = witness.install(code, False)
-                result = native(code, witness, changes)
+                with ExitStack() as cleanup:
+                    changes, _ = witness.install(code, False, cleanup=cleanup)
+                    result = native(code, witness, changes)
+                if witness.source and confined(code.root, witness.path).exists():
+                    raise Rejected("Temporary test still present after rollback")
                 if result.scope != self.before.scope:
                     result = Result(
                         "unverified",
@@ -263,7 +271,23 @@ class Proof:
             detail="Locked regression on patch: " + result.detail[:400],
         )
 
-    def combine(self, report, failure):
+    def project_selector(self, suggested):
+        # The temporary test is absent when the project checks run.
+        if (
+            self.locked
+            and self.locked.source
+            and suggested in (self.locked.name, self.locked.path)
+        ):
+            return None
+        return suggested
+
+    def verify_candidate(self, code, data, paths, benchmark, emit, project_checks):
+        failure = self.check(code, data, paths, benchmark, emit)
+        emit("  Regression · " + self.receipt())
+        if failure and failure.status == "failed":
+            emit("  Project checks deferred · regression still fails")
+            return failure
+        report = project_checks()
         if failure is None:
             return (
                 report if report.status == "passed" else replace(report, retryable=True)
