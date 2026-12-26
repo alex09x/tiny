@@ -156,6 +156,9 @@ def diagnostics(log):
 def candidate(task, root, model, steps):
     command = "ask" if "expected" in task else "edit"
     env = {**os.environ, "TINY_BENCH_TIMINGS": "1"}
+    env.pop("TINY_BENCH_FIX", None)
+    if task.get("group") in {"repair", "prod-code"}:
+        env["TINY_BENCH_FIX"] = "1"
     env.pop("TINY_VERIFIED_CASE", None)
     if task.get("verified"):
         env["TINY_VERIFIED_CASE"] = json.dumps(task["verified"])

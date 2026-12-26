@@ -236,7 +236,16 @@ def ask(
     runs = grouped.Runs()
     proxy.catalog = [schema("run", notes=proxy.notes)]
     if propose is not None:
-        proxy.catalog.append(schema("propose"))
+        edit_tool = schema("propose")
+        if propose.proof.required:
+            edit_tool["function"]["parameters"]["properties"]["intent"]["enum"] = [
+                "fix"
+            ]
+            messages[0]["content"] += (
+                " This is a bug fix. Include a reproducer in your first proposal. "
+                "Use an existing failing test when available. Tiny runs all checks."
+            )
+        proxy.catalog.append(edit_tool)
 
     start = clock.started
     tokens = cached = last_input = turn = 0

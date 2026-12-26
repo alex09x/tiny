@@ -178,6 +178,11 @@ Only the visible fixture is sent to the harness. Source changes must stay in the
 
 ### Historical bugs
 
+Tiny requires a reproducer for every historical bug and each repair
+fixture. The model cannot skip this check by calling the change a feature.
+The independent score still records how the returned patch performed,
+even when Tiny could not verify it locally.
+
 ```sh
 tiny --repo /path/to/prod-code bench --suite bugs --json > bugs.json
 ```

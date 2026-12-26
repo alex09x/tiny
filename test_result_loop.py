@@ -60,6 +60,55 @@ class ResultLoop(unittest.TestCase):
         self.editor = Proposals(root)
         self.editor.require_intent = True
 
+    def test_benchmark_fix_cannot_be_declared_a_feature(self):
+        import os
+        import subprocess
+        from types import SimpleNamespace
+
+        from benchmarks.runner import candidate
+        from bridge import TinyError
+        from conversation import turn
+
+        for group, required in (("repair", True), ("prod-code", True), ("web", False)):
+            with patch(
+                "benchmarks.runner.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0, b"patch", b""),
+            ) as child:
+                candidate(
+                    {"group": group, "question": "Handle input"}, self.root, "mock", 6
+                )
+            env = child.call_args.kwargs["env"]
+            args = SimpleNamespace(
+                command="edit",
+                test=None,
+                read_only=False,
+                steps=6,
+                no_save=True,
+                extra_steps=0,
+                trace=False,
+                live=False,
+                tokens=False,
+            )
+            session = Mock(pairs=[])
+            session.history.return_value = []
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch(
+                    "conversation.ask", side_effect=TinyError("intercept")
+                ) as ask_model,
+                self.assertRaisesRegex(TinyError, "intercept"),
+            ):
+                turn(args, self.root, {}, session, Mock(), "Handle input", Mock())
+            editor = ask_model.call_args.kwargs["propose"]
+            self.assertEqual(editor.proof.required, required)
+            if required:
+                with patch.object(editor, "evaluate") as run:
+                    response = editor(
+                        '{"test":"","intent":"change","patch":"diff"}', Mock()
+                    )
+                    self.assertIn("repro", response)
+                    run.assert_not_called()
+
     def test_fix_needs_a_real_baseline_and_cannot_downgrade(self):
         editor = self.editor
         with patch.object(editor, "evaluate") as run:

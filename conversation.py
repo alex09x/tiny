@@ -88,6 +88,8 @@ def turn(args, root, servers, session, proxy, question, emit):
             root, test_name=args.test, question=question, index=servers.get("code")
         )
         editor.require_intent = True
+        if pipe and args.no_save and os.getenv("TINY_BENCH_FIX") == "1":
+            editor.proof.required = True
         if pipe and args.no_save and os.getenv("TINY_VERIFIED_CASE"):
             from functools import partial
 
