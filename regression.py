@@ -127,15 +127,35 @@ class Proof:
         self.before = None
         self.current = None
         self.reminders = 0
+        self.offered_summary = False
 
-    def review(self, status):
+    def review(self, status, reuse=False):
+        self.offered_summary = reuse
+        finish = (
+            "If the patch is complete and your proposed summary is accurate, reply only ACCEPT. "
+            "Tiny will show that summary. If only the wording is wrong, give a corrected summary."
+            if reuse
+            else "Otherwise summarize or continue only the requested Git actions."
+        )
         return (
             status
             + "\nThe locked example failed on HEAD and passed here. Before finishing, compare the fix with every requested behavior. "
             "Look for an analogous path or boundary the example misses. Check existing contracts and tests. "
             "Use run if needed. If incomplete, propose a corrected full patch with repro omitted. "
-            "Otherwise summarize or continue only the requested Git actions."
+            + finish
         )
+
+    def final_text(self, editor, answer):
+        if (
+            self.offered_summary
+            and editor.stop == "verified"
+            and self.state == "green"
+            and editor.summary
+            and isinstance(answer, str)
+            and answer.strip() == "ACCEPT"
+        ):
+            return editor.summary
+        return answer
 
     def retry_text(self, editor, messages, answer, left):
         if editor.stop or not (editor.open or self.required):

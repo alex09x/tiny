@@ -369,6 +369,8 @@ def ask(
             answer = propose.summary or "Patch prepared."
         if propose and propose.proof.required and propose.stop != "verified":
             answer = propose.proof.incomplete(propose, answer, turn >= work.steps)
+        elif propose and propose.proof.required:
+            answer = propose.proof.final_text(propose, answer)
         emit(clock.display())
         if not (breakdown or trace):
             emit(cache_report.totals_line(summary))

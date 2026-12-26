@@ -151,7 +151,7 @@ class ResultLoop(unittest.TestCase):
             reply(proposed(repro=SOURCE)),
             reply(answer="All done."),
             reply(proposed("3")),
-            reply(answer="Adjust the amount."),
+            reply(answer="ACCEPT"),
         ]
         reports = [
             Result("failed", "assertion", True),
@@ -189,8 +189,31 @@ class ResultLoop(unittest.TestCase):
         self.assertEqual(editor.proof.state, "green")
         self.assertEqual(proxy.complete.call_count, 4)
         self.assertIn("every requested behavior", str(proxy.complete.call_args))
+        self.assertIn("reply only ACCEPT", str(proxy.complete.call_args))
         self.assertIn("2 != 3", str(proxy.complete.call_args))
         self.assertEqual(git(self.root, "status", "--porcelain"), b"")
+
+    def test_only_an_explicit_confirmation_reuses_the_offered_summary(self):
+        editor = self.editor
+        editor.summary = "Earlier summary."
+        editor.stop = "verified"
+        proof = editor.proof
+        proof.state = "green"
+        self.assertNotIn("ACCEPT", proof.review("ok", reuse=False))
+        self.assertEqual(proof.final_text(editor, "ACCEPT"), "ACCEPT")
+        proof.review("ok", reuse=True)
+        for reply_text in (
+            "Corrected explanation.",
+            "ACCEPT with reservations.",
+            "I found a missing case.",
+        ):
+            self.assertEqual(proof.final_text(editor, reply_text), reply_text)
+        self.assertEqual(proof.final_text(editor, " ACCEPT\n"), editor.summary)
+        editor.stop = "blocked"
+        self.assertNotEqual(proof.final_text(editor, "ACCEPT"), editor.summary)
+        editor.stop = "verified"
+        proof.state = "red"
+        self.assertNotEqual(proof.final_text(editor, "ACCEPT"), editor.summary)
 
     def test_duplicate_review_cannot_lose_a_verified_candidate(self):
         editor = self.editor

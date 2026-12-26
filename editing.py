@@ -276,14 +276,13 @@ class Proposals:
         self.closed = not self.report.retryable
         if self.closed:
             self.stop = "verified" if self.report.status == "passed" else "blocked"
+        skills = getattr(self, "skills", None)
         if self.proof.required and self.stop == "verified":
             self.closed = False
-            return self.proof.review(self.status())
-        if (
-            getattr(self, "skills", None)
-            and self.skills.slug
-            and self.report.status == "passed"
-        ):
+            return self.proof.review(
+                self.status(), bool(self.summary and not (skills and skills.slug))
+            )
+        if skills and skills.slug and self.report.status == "passed":
             return (
                 self.status()
                 + "\nReady. Use git and gh via run according to the user's request."
