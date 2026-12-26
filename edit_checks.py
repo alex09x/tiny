@@ -5,6 +5,7 @@
 
 """Plan affected tests through prod-code. Keep test output out of model prompts."""
 
+import ast
 import re
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
@@ -234,6 +235,34 @@ def awaited(report, question):
     return any(x in words and ("_" in x or CAMEL.search(x)) for x in ids)
 
 
+def embedded_marker(name, code):
+    """A Python docstring can show a test without declaring one."""
+    first = EMBEDDED.search(code)
+    if not first or not name.endswith(".py"):
+        return first
+    try:
+        parsed = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError, UnicodeError):
+        return first
+    examples = set()
+    for node in ast.walk(parsed):
+        if isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            doc = ast.get_docstring(node, clean=False)
+            if doc and ">>>" not in doc:
+                text = node.body[0].value
+                examples.update(range(text.lineno + 1, text.end_lineno + 1))
+    line = 1
+    start = 0
+    for match in EMBEDDED.finditer(code):
+        line += code.count(b"\n", start, match.end())
+        start = match.end()
+        if line not in examples:
+            return match
+    return None
+
+
 def touched_tests(tree, changes):
     """Existing tests cannot certify their own replacement, removal or move."""
     names = []
@@ -246,7 +275,7 @@ def touched_tests(tree, changes):
             continue
         # Embedded test suites have no dedicated path. Compare the test section.
         modules, code = external_modules(Git(tree)._output("show", "HEAD:" + name))
-        marker = EMBEDDED.search(code)
+        marker = embedded_marker(name, code)
         if not modules and not marker:
             continue
         if item["effect"] == "modify":

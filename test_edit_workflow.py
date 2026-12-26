@@ -68,6 +68,31 @@ class ExistingTests(unittest.TestCase):
         for effect in ("delete", "move"):
             self.assertEqual(self.touched(EXTERNAL, EXTERNAL, effect), ["src/value.rs"])
 
+    def test_python_example_does_not_cover_production_code(self):
+        path = "pkg/queue.py"
+        doc = b'class Example:\n    """See this example::\n\n        def test_publish():\n            pass\n    """\n'
+        old = doc + b"    def send(self): return 0\n"
+        new = old.replace(b"return 0", b"return 1")
+        self.assertEqual(self.touched(old, new, path=path), [])
+        test = b"\ndef test_real():\n    assert Example().send() == 1\n"
+        self.assertEqual(self.touched(old + test, new + test, path=path), [])
+        self.assertEqual(self.touched(old + test, new, path=path), [path])
+        self.assertEqual(
+            self.touched(old + test, new + test.replace(b"== 1", b"== 0"), path=path),
+            [path],
+        )
+        self.assertEqual(
+            self.touched(old, new, path="tests/queue.py"), ["tests/queue.py"]
+        )
+
+    def test_ambiguous_python_test_markers_remain_protected(self):
+        for body in (
+            b'"""\n>>> run()\ndef test_x(): pass\n"""\n',
+            b'source="""\ndef test_x(): pass\n"""\n',
+            b"def test_x():\n    invalid !!!\n",
+        ):
+            self.assertEqual(self.touched(body, b"", path="pkg/app.py"), ["pkg/app.py"])
+
     def test_inline_tests_stay_protected(self):
         for before in (INLINE, EXTERNAL + INLINE):
             for new in (
