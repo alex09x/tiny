@@ -59,7 +59,7 @@ def proposal_tool():
                     },
                     "test": {
                         "type": "string",
-                        "description": "Existing test that must pass: one the request names, or one covering the change. A module prefix runs all its tests. Empty if you know none.",
+                        "description": "An existing test or module prefix covering the change. Leave empty if unknown. Never put the temporary repro name or path here.",
                     },
                 },
                 "required": ["test", "intent"],

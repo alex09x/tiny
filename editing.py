@@ -304,6 +304,12 @@ class Proposals:
         written = apply(code, draft)
         changes = written["changes"]
         paths = written["touched"]
+        # The temporary regression only exists during the separate proof run.
+        # Keep user-selected tests and ordinary affected checks independent.
+        suggested = self.suggested
+        locked = self.proof.locked
+        if locked and locked.source and suggested in (locked.name, locked.path):
+            suggested = None
         with analysis(code, changes) as analyzed:
             analyzed(wait=False)
             if self.benchmark_check:
@@ -314,7 +320,7 @@ class Proposals:
                         code,
                         changes,
                         diff(code.root, written),
-                        self.test_name or self.suggested,
+                        self.test_name or suggested,
                     )
             else:
                 report = verify_patch(
@@ -325,7 +331,7 @@ class Proposals:
                     self.test_name,
                     emit,
                     self.question,
-                    self.suggested,
+                    suggested,
                     index=self.index,
                 )
             if not analyzed():

@@ -159,6 +159,42 @@ class ResultLoop(unittest.TestCase):
         self.assertEqual(editor.stop, "verified")
         self.assertEqual(editor.data, b"checked")
 
+    def test_temporary_regression_is_not_an_existing_test_selector(self):
+        editor = self.editor
+        editor.proof.required = True
+        editor.proof.locked = Witness(
+            "tests/test_tiny_regression.py", "test_tiny_regression", SOURCE
+        )
+        code = Mock(root=self.root)
+        write = {"changes": [], "touched": ["app.py"], "checkpoint": "1"}
+        empty = Result(
+            "unverified", "Package-wide tests require --test NAME", empty=True
+        )
+        with (
+            patch("editing.prepared"),
+            patch("editing.clean_base"),
+            patch("editing.apply", return_value=write),
+            patch("editing.analysis"),
+            patch("editing.diff", return_value=b"patch"),
+            patch("editing.call"),
+            patch("editing.requested", return_value=None),
+            patch("editing.verify", return_value=empty) as verify,
+            patch.object(editor.proof, "check", return_value=None) as regression,
+        ):
+            for selector in ("test_tiny_regression", "tests/test_tiny_regression.py"):
+                verify.reset_mock()
+                editor.suggested = selector
+                editor.evaluate(code, {}, Mock())
+                verify.assert_called_once_with(code, [])
+                self.assertEqual(editor.report.status, "unverified")
+            self.assertEqual(regression.call_count, 2)
+            editor.suggested = "test_existing"
+            editor.evaluate(code, {}, Mock())
+            verify.assert_called_with(code, [], "test_existing")
+            editor.test_name = "test_tiny_regression"
+            editor.evaluate(code, {}, Mock())
+            verify.assert_called_with(code, [], "test_tiny_regression")
+
     def test_unverified_result_cannot_finish_or_repeat_forever(self):
         editor = self.editor
         editor.benchmark_check = Mock(
