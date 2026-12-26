@@ -207,6 +207,18 @@ def arguments(argv):
     return args
 
 
+def check_operations(group, server):
+    expected = {f"{group}_{name}" for name in TOOLS[group]}
+    if group == "code":
+        # Local commands share the native operations selected by bridge.tool_input.
+        expected.difference_update(
+            {"code_location", "code_files", "code_read", "code_text", "code_locate"}
+        )
+        expected.update({"code_source", "code_grep", "code_workflow"})
+    if missing := expected - server.names:
+        raise TinyError(f"Missing operations on {group}: " + ", ".join(sorted(missing)))
+
+
 def main():
     args = arguments(sys.argv[1:])
     if (
@@ -310,16 +322,7 @@ def main():
                     print(f"{group} · read-only client found · server not queried")
                     continue
                 server.start()
-                expected = {f"{group}_{name}" for name in TOOLS[group]}
-                expected.discard("code_location")
-                expected.discard("code_files")
-                expected.discard("code_read")
-                if group == "code":
-                    expected.add("code_source")
-                    expected.discard("code_text")
-                    expected.add("code_grep")
-                if expected - server.names:
-                    raise TinyError(f"Missing operations on {group}")
+                check_operations(group, server)
                 print(f"{group} · {len(TOOLS[group])} operations · OK")
         elif args.command in (None, "ask", "edit"):
             converse(args, root, servers)

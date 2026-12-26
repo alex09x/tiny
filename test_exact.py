@@ -18,6 +18,18 @@ from working import Entry, WorkingSet, focus
 
 
 class ExactTest(unittest.TestCase):
+    def test_doctor_checks_native_operations_behind_shortcuts(self):
+        entry = runpy.run_path(str(Path(__file__).with_name("tiny")))
+        server = Mock()
+        server.names = {
+            "code_" + name
+            for name in ["definition", "references", "callers", "callees", "implementations", "supertypes", "symbols", "outline", "type_at", "structural_search", "slice", "source", "search", "grep", "workflow", "validate_edits"]
+        }
+        entry["check_operations"]("code", server)
+        server.names.remove("code_workflow")
+        with self.assertRaisesRegex(TinyError, "code_workflow"):
+            entry["check_operations"]("code", server)
+
     def test_one_cli_protocol_and_shared_read_policy(self):
         entry = runpy.run_path(str(Path(__file__).with_name("tiny")))
         parser = entry["parser"]()
