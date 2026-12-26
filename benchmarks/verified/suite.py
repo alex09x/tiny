@@ -26,10 +26,18 @@ from bridge import TinyError
 
 from .checks import execute, logs, missing_module
 from .history import show, summarize
-from .review import review
+from .review import achieved, review, show_cost
 from .rounds import DIGEST, STATE, reserve, save
 
-SUFFIX = "\n\nImplement this fix in the supplied repository. Modify production code only, keep tests unchanged. Do not use the network, browse for solutions, commit, push, or delegate. An external grader will check your patch. Keep your final response short."
+SUFFIX = (
+    "\n\nFix the reported behavior in production code. Keep existing tests unchanged. "
+    "In propose use intent=fix. Include repro.source with one standalone Python function "
+    "def test_tiny_regression(): using real behavior and assert with useful failure messages. "
+    "Only imports and this function, no fixtures or decorators. Catch an unexpected exception and turn it into an assertion. "
+    "Cover the example and related cases. The host runs it separately on HEAD and your patch. "
+    "Use test to name an existing related test file. No network, external solutions, commits, pushes or delegation. "
+    "An independent grader runs after you finish."
+)
 
 
 def dataset(path):
@@ -250,11 +258,14 @@ def run_one(item, *, steps, node, folder, details, replay):
         row["error"] = type(e).__name__
         if isinstance(e, TinyError):
             row["reason"] = str(e)[:120]
+    if not replay:
+        row["achieved"] = achieved(row)
     save(dest.with_suffix(".json"), row)
     print(
         model,
         task_id,
         row["status"],
+        "verified" if row.get("achieved") else row.get("metrics", {}).get("stop", ""),
         row.get("metrics", {}).get("seconds"),
         file=sys.stderr,
         flush=True,
@@ -341,6 +352,7 @@ def run(args):
         "revision": revision,
         "steps": steps,
         "models": models,
+        "verification": "replay" if args.replay else "regression-v1",
         "repeat": args.repeat,
         "started": stamp,
         "effort": "medium",
@@ -370,6 +382,10 @@ def run(args):
     save(folder / "review.json", report["review"])
     save(folder / "run.json", report)
     print(json.dumps(report) if args.json else str(folder / "run.json"))
+    if not args.replay and not args.json:
+        show_cost(report["review"])
     states = {row["status"] for row in report["results"]}
+    if not args.replay and not all(achieved(row) for row in report["results"]):
+        states.add("fail")
     if states != {"pass"}:
         raise SystemExit(2 if states & {"error", "invalid_base"} else 1)

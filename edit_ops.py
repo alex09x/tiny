@@ -22,13 +22,27 @@ def proposal_tool():
             "description": (
                 "Submit one complete change set against HEAD, alone in this turn. "
                 "The host checks it in a disposable worktree and prints test status. "
-                "If retryable, resubmit the complete corrected patch against the same HEAD. "
+                "For a bug set intent=fix and include repro. Check the requested behavior and related boundary cases. "
+                "When asked to repair, resubmit the complete patch against HEAD. Once repro fails on HEAD it stays locked. Omit repro on retries. "
                 "Each edit takes a relative path and unique old,new text, or op plus its fields. "
                 "Use help edits through run for file, symbol or range operations. Preserve tests."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "intent": {
+                        "type": "string",
+                        "enum": ["fix", "change"],
+                        "description": "fix for incorrect behavior, change for new features or other edits.",
+                    },
+                    "repro": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "description": "An independent regression test. For a new test give its source, optional relative test path and test name. Defaults to test_tiny_regression.py and test_tiny_regression. For an existing failing test give only path and name. Excluded from final patch.",
+                        "properties": {
+                            k: {"type": "string"} for k in ("path", "name", "source")
+                        },
+                    },
                     "summary": {
                         "type": "string",
                         "description": "Your final answer on success. Briefly describe the proposed change in the user's language. Omit test status.",
@@ -48,7 +62,7 @@ def proposal_tool():
                         "description": "Existing test that must pass: one the request names, or one covering the change. A module prefix runs all its tests. Empty if you know none.",
                     },
                 },
-                "required": ["test"],
+                "required": ["test", "intent"],
                 "additionalProperties": False,
             },
         },
@@ -164,7 +178,8 @@ def proposal(text):
     if (
         not isinstance(obj, dict)
         or not obj
-        or set(obj) - {"edits", "patch", "summary", "test"}
+        or set(obj) - {"edits", "patch", "summary", "test", "intent", "repro"}
+        or obj.get("intent", "change") not in ("fix", "change")
         or not isinstance(obj.get("summary", ""), str)
         or len(obj.get("summary", "")) > 2000
         or "\\u0000" in text

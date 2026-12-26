@@ -187,7 +187,10 @@ class NamedTests(unittest.TestCase):
 
     def test_name_is_data(self):
         parameters = proposal_tool()["function"]["parameters"]
-        self.assertEqual(parameters["required"], ["test"])
+        self.assertEqual(parameters["required"], ["test", "intent"])
+        self.assertEqual(parameters["properties"]["intent"]["enum"], ["fix", "change"])
+        with self.assertRaises(Rejected):
+            proposal(json.dumps({"patch": "diff", "test": "", "intent": "skip"}))
         for name in (
             "",
             "issue_1813",

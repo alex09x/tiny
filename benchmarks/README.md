@@ -87,6 +87,24 @@ It runs them inside the task's container with networking disabled. When
 visible tests fail, the same selection runs on the unmodified checkout.
 The model has no access to the hidden test patch or the reference fix.
 
+Each fix includes a small Python example. Tiny runs it in an offline
+container against the unchanged code and requires an assertion failure.
+An import error, a skipped test or a passing example sends the proposal
+back. The model can then correct the example. After the first reproduced
+failure Tiny locks the test, runs it on each revision and leaves it out
+of the submitted diff. The external grader sees only the final patch.
+
+`status` records the external score. A live attempt earns `achieved: true`
+only when Tiny also saw the regression turn green, the original checks
+passed and the CLI finished successfully. A live round exits nonzero if
+any task falls short. Replay keeps the external score alone.
+
+In `review.json`, `to_result.cost` divides the whole model's work in
+the round by the number of confirmed solutions. It charges failed work
+too. A missing measurement or zero confirmed solutions leaves the ratio
+empty. Seconds measure the harness, including its checks. Image setup
+and independent grading are outside that timer. Concurrent tasks overlap.
+
 After the answer, a separate container runs the benchmark evaluation on the
 base and another runs it on the candidate. A strict pass requires every
 `FAIL_TO_PASS` and `PASS_TO_PASS` test. The report records baseline failures,

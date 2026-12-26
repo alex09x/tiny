@@ -11,6 +11,19 @@ import json
 WINDOWS = {"claude-sonnet-5-6": 1_000_000}
 
 
+def progress(emit, model, turn, work, elapsed, steps, tokens, calls):
+    n = min(16, round(16 * work.size() / work.budget))
+    bar = "█" * n + "░" * (16 - n)
+    emit(
+        f"╭─ {model} · step {turn}/{work.steps} · {elapsed:.1f}s\n"
+        f"│ {context_line(steps)}\n"
+        f"│ total {tokens:,} · tools {calls} · reused {work.hits} · new input {count(steps[-1]['input_excluding_cache_reads'])}\n"
+        f"╰ results {bar} {work.size():,}/{work.budget:,} chars"
+    )
+    if work.checklist:
+        emit("  " + work.checklist)
+
+
 def ratio(value, denominator):
     return value / denominator if denominator and value is not None else None
 

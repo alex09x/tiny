@@ -214,6 +214,7 @@ class Server(Transport):
     def __init__(self, root, group, *, exclude=None):
         super().__init__(root, group)
         self.exclude = exclude
+        self.endpoint = None
         self.quick = False
         self.peers = {}
         self.handles = {}
@@ -237,6 +238,8 @@ class Server(Transport):
         if self.group == "code":
             cli, _ = executable(self.root, "prod-code", exclude=self.exclude)
             env["TINY_PROD_CODE_CLI"] = cli
+            if self.endpoint:
+                env["PROD_CODE_PIN_NODE"] = self.endpoint
         self.connect(exe, args, env)
 
     def call(self, action, args):

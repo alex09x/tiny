@@ -312,30 +312,26 @@ def ask(
             stats["rejected"] = runs.errors
         if choice.get("finish_reason") in ("length", "max_tokens", "content_filter"):
             raise TinyError("Incomplete model response: " + choice["finish_reason"])
-        current = accounting.steps[-1]
         summary = cache_report.summary(accounting.steps)
+        elapsed = time.monotonic() - start
         if live:
-
-            def bar(fraction):
-                n = min(16, round(16 * fraction))
-                return "█" * n + "░" * (16 - n)
-
-            emit(
-                f"╭─ {model} · step {turn}/{work.steps} · {time.monotonic() - start:.1f}s\n"
-                f"│ {cache_report.context_line(accounting.steps)}\n"
-                f"│ total {tokens:,} · tools {calls_seen} · reused {work.hits} · new input {cache_report.count(current['input_excluding_cache_reads'])}\n"
-                f"╰ results {bar(work.size() / work.budget)} {work.size():,}/{work.budget:,} chars"
+            cache_report.progress(
+                emit, model, turn, work, elapsed, accounting.steps, tokens, calls_seen
             )
-            if work.checklist:
-                emit("  " + work.checklist)
         else:
             emit(
-                f"· {model}  {turn}/{work.steps}  total {tokens or '?'}  {time.monotonic() - start:.1f}s  "
+                f"· {model}  {turn}/{work.steps}  total {tokens or '?'}  {elapsed:.1f}s  "
                 f"{cache_report.context_line(accounting.steps)}"
             )
         if trace:
             emit(f"  {meter} tools={'off' if final else 'on'}")
         answer = message.get("content")
+        if (
+            not calls
+            and propose
+            and propose.proof.retry_text(propose, messages, answer, work.steps - turn)
+        ):
+            continue
         if calls:
             if final:
                 raise TinyError(
@@ -382,6 +378,8 @@ def ask(
             ):
                 continue
             answer = propose.summary or "Patch prepared."
+        if propose and propose.proof.required and propose.stop != "verified":
+            answer = propose.proof.incomplete(propose, answer, turn >= work.steps)
         emit(clock.display())
         if not (breakdown or trace):
             emit(cache_report.totals_line(summary))

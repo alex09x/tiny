@@ -6,6 +6,7 @@
 
 """A short diagnostic record per model, including unsuccessful attempts."""
 
+import sys
 from collections import Counter
 
 
@@ -41,6 +42,63 @@ def longest_operation(rows, field="spans"):
     return slow
 
 
+def achieved(row):
+    metrics = row.get("metrics", {})
+    return (
+        row["status"] == "pass"
+        and metrics.get("internal") == "passed"
+        and metrics.get("reproduction") == "green"
+        and metrics.get("stop") == "verified"
+        and metrics.get("exit") == 0
+    )
+
+
+def cost_to_result(rows):
+    """Charge unsuccessful work too. Missing measurements never count as zero."""
+    count = sum(achieved(row) for row in rows)
+    costs = {}
+    for key in (
+        "turns",
+        "tool_calls",
+        "proposals",
+        "tokens",
+        "input",
+        "cached",
+        "new_input",
+        "output",
+        "seconds",
+        "model_seconds",
+        "tools_seconds",
+    ):
+        value = measured(rows, key)
+        unit = None
+        if count and value["reported"] == len(rows):
+            unit = round(value["sum"] / count, 3)
+        costs[key] = {
+            "reported": value["reported"],
+            "total": value["sum"],
+            "per_verified": unit,
+        }
+    return {"verified": count, "attempts": len(rows), "cost": costs}
+
+
+def show_cost(summary):
+    for model, data in summary.items():
+        score = data["to_result"]
+        print(
+            model, f"{score['verified']}/{score['attempts']} verified", file=sys.stderr
+        )
+        if score["verified"]:
+            print(
+                "Per verified result including unsuccessful work",
+                *(
+                    f"{k}={score['cost'][k]['per_verified']}"
+                    for k in ("tokens", "turns", "seconds")
+                ),
+                file=sys.stderr,
+            )
+
+
 def review(results):
     summary = {}
     for model in dict.fromkeys(row["model"] for row in results):
@@ -72,6 +130,7 @@ def review(results):
             if visible == "passed" and row["grade"]["missing_fixes"]:
                 missed.append(case)
         summary[model] = {
+            "to_result": cost_to_result(rows),
             "attempts": len(rows),
             "outcomes": dict(Counter(r["status"] for r in rows)),
             "strict_and_visible_passed": confirmed,

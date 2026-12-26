@@ -87,10 +87,14 @@ def turn(args, root, servers, session, proxy, question, emit):
         editor = Proposals(
             root, test_name=args.test, question=question, index=servers.get("code")
         )
+        editor.require_intent = True
         if pipe and args.no_save and os.getenv("TINY_VERIFIED_CASE"):
+            from functools import partial
+
             from benchmarks.verified.checks import visible
 
-            editor.benchmark_check = visible
+            editor.benchmark_check = partial(visible, required=[])
+            editor.proof.required = True
     skills = None
     if (
         editor

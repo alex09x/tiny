@@ -177,7 +177,9 @@ class Skills:
         )
         self.stack.callback(code.close)
         self.servers.update(git=Git(tree), code=code)
+        require_intent = self.editor.require_intent
         self.editor.__init__(tree, question="", index=code)
+        self.editor.require_intent = require_intent
         self.editor.skills = self
         code.handles = self.editor.handles
         self.needs_repair = False

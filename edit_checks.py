@@ -11,6 +11,7 @@ from pathlib import PurePosixPath
 
 import prefetch
 from bridge import TinyError, clean
+from check_route import runner
 from discovery import declared
 from edit_flow import call, idle_unsupported
 from history import Git
@@ -142,11 +143,8 @@ def run(code, changes, args):
         refusal = "No affected tests. " + gap(plan)
     if refusal:
         return Result("unverified", refusal, empty=True)
-    result = call(
-        code,
-        "verify_changed",
-        args,
-    )
+    with runner(code, checks, args) as selected:
+        result = call(selected, "verify_changed", args)
     scope = frozenset(
         (
             c.get("project"),

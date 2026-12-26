@@ -44,7 +44,16 @@ READS = frozenset(
 BUCKETS = (
     WORKFLOW
     | READS
-    | {"git", "git_worktree", "mcp_start", "workflow", "other", "visible_tests"}
+    | {
+        "git",
+        "git_worktree",
+        "mcp_start",
+        "workflow",
+        "other",
+        "visible_tests",
+        "repro_base",
+        "repro_patch",
+    }
 )
 
 

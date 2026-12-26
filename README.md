@@ -98,6 +98,22 @@ The model can read source and Git history. It proposes edits or a unified diff.
 Only Tiny chooses the workflow steps. The model has no shell and cannot
 select a command, a different workspace or a verification policy.
 
+For a bug fix, the model supplies a regression test with the proposed edit.
+It can name an existing failing test or write a temporary one. Tiny runs
+the example on HEAD first. If it already passes, Tiny asks for a better
+example. Once it fails, the same test must pass on the patch. Tiny also
+checks the affected tests and gives the model a chance to review the
+result against the request. A revision has to pass the checks again.
+
+Tiny leaves temporary test files out of the patch. They run as project
+code on the build node, so use this only with trusted projects. In
+ordinary chat the model classifies a proposal as a fix or a feature.
+SWE-bench Verified always requires a regression test.
+
+When a test runner is missing, Tiny looks for the same test plan on a
+healthy worker in the permitted cluster. A pinned worker stays pinned.
+Tiny never switches workers to repeat a command that may have started.
+
 1. prod-code previews all edits against one snapshot. Multiple changes to one
    file, insertions, ranges, imports, declaration edits, refactorings and file
    creation, moves and deletion are supported. The command
@@ -131,7 +147,8 @@ select a command, a different workspace or a verification policy.
    declaration, and the code below the declaration can change. A named test
    has to pass. For any other failing test, Tiny compares the same selection
    against a fresh checkout of HEAD. A known failure or inconclusive comparison
-   receives `unverified`. New failures can trigger a corrected proposal in the
+   receives `unverified`. A fix with incomplete checks stays open for a
+   more specific test. New failures can trigger a corrected proposal in the
    same conversation, with the original reads and diagnostics. Each proposal
    describes the entire patch against HEAD. A repeated identical proposal stops
    the repair loop.

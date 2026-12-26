@@ -226,7 +226,7 @@ def verdict(result, files):
     return Result("unverified", "No confirmed passes in " + detail)
 
 
-def visible(code, changes, patch, name):
+def visible(code, changes, patch, name, *, required=None):
     """The identity and runner are set outside the model and outside the checkout."""
     config = json.loads(os.environ["TINY_VERIFIED_CASE"])
     if git(code.root, "rev-parse", "HEAD").decode().strip() != config["snapshot"]:
@@ -238,6 +238,8 @@ def visible(code, changes, patch, name):
             {"files": changes, "scope": "affected", "checks": ["test"]},
         )
         files = choose(code.root, changes, plan, name)
+        if required is not None:
+            files = list(dict.fromkeys([*required, *files]))[:3]
         if not files:
             return Result("unverified", "No affected tests in the base checkout")
         print(f"  Visible checks · {len(files)} test files", file=sys.stderr)
@@ -248,6 +250,9 @@ def visible(code, changes, patch, name):
             )
         finally:
             trace_time("visible_tests", start)
-        return verdict(result, files)
+        report = verdict(result, files)
+        if required is not None and report.status == "failed":
+            required[:] = files
+        return report
     except (OSError, TinyError, subprocess.SubprocessError, ValueError):
         return Result("unverified", "Isolated benchmark worker failed")

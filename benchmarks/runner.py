@@ -105,6 +105,14 @@ def diagnostics(log):
         "operation_times": buckets,
         "verification_requests": buckets.get("verify_changed", {}).get("calls", 0),
     }
+    proof = re.findall(
+        r"^  Fix result · (verified|budget|unchanged|blocked|incomplete) · (none|red|green|not_reproduced|unverified) · (\d+) attempts$",
+        log,
+        re.MULTILINE,
+    )
+    if proof:
+        stop, state_of_probe, attempts = proof[-1]
+        info.update(stop=stop, reproduction=state_of_probe, proposals=int(attempts))
     visible = re.findall(r"^  Visible checks · (\d+) test files$", log, re.MULTILINE)
     if visible:
         info["visible_checks"] = len(visible)

@@ -16,6 +16,7 @@ def summarize(catalog, state=STATE):
     reserved = history(state)
     seen = set()
     solved = set()
+    verified = set()
     runs = []
     for path in sorted(state.glob("rounds/*/runs/*/run.json")):
         record = read(path)
@@ -23,6 +24,9 @@ def summarize(catalog, state=STATE):
         if items is None:
             items = [read(f) for f in sorted(path.parent.glob("[0-9]*.json"))]
         counts = Counter(item["status"] for item in items)
+        outcomes = [item for item in items if "achieved" in item]
+        confirmed = [item for item in outcomes if item["achieved"]]
+        verified.update(item["instance_id"] for item in confirmed)
         for item in items:
             if item["status"] in ("pass", "fail", "no_patch"):
                 seen.add(item["instance_id"])
@@ -34,6 +38,7 @@ def summarize(catalog, state=STATE):
                 "started": record["started"],
                 "complete": "results" in record,
                 "counts": dict(counts),
+                "verified": len(confirmed) if outcomes else None,
             }
         )
     return {
@@ -41,6 +46,7 @@ def summarize(catalog, state=STATE):
         "reserved": len(reserved),
         "evaluated": len(seen),
         "ever_solved": len(solved),
+        "ever_verified": len(verified),
         "remaining": len(catalog) - len(reserved),
         "by_repo": dict(sorted(Counter(index[i] for i in seen).items())),
         "runs": runs,
@@ -59,5 +65,6 @@ def show(report):
             run["round"],
             run["started"],
             counts,
+            f"verified={run['verified']}" if run.get("verified") is not None else "",
             "" if run["complete"] else "(in progress)",
         )

@@ -27,6 +27,7 @@ from edit_checks import (
 from edit_flow import apply, call, diff, prepared
 from edit_ops import Rejected, confined, proposal
 from history import Git
+from regression import Proof
 from sessions import directory
 
 CONFIG = ("-c", f"core.hooksPath={os.devnull}", "-c", "submodule.recurse=false")
@@ -177,6 +178,10 @@ class Proposals:
         self.root = root
         self.index = index
         self.benchmark_check = None
+        self.proof = Proof()
+        self.require_intent = False
+        self.stop = None
+        self.attempts = 0
         self.unsupported = index.unsupported if isinstance(index, Server) else set()
         self.handles = {}
         self.summary = ""
@@ -194,7 +199,11 @@ class Proposals:
     @property
     def open(self):
         """Whether a rejected or failed proposal waits for its correction."""
-        return not self.closed and bool(self.error or self.report)
+        return (
+            not self.closed
+            and self.stop != "verified"
+            and bool(self.error or self.report)
+        )
 
     def __call__(self, text, emit):
         if getattr(self, "skills", None) and self.skills.needs_repair:
@@ -204,12 +213,31 @@ class Proposals:
                 return "No change. " + str(exc)
         if self.closed:
             return "No further change accepted. Report the last host result."
+        if self.stop == "verified":
+            # A revision must earn its own result before it can be delivered.
+            self.stop = self.report = self.data = None
         try:
             plan = proposal(text)
             description = plan.pop("summary", "")
+            intent = plan.pop("intent", None)
+            if (
+                self.require_intent
+                and not intent
+                and not self.proof.required
+                and not self.benchmark_check
+            ):
+                raise Rejected(
+                    "Choose intent=fix with repro for a bug, or intent=change for a feature."
+                )
+            self.proof.select(
+                intent, plan.pop("repro", None), bool(self.benchmark_check)
+            )
+            self.attempts += 1
             key = json.dumps(plan, sort_keys=True)
+            key += repr(self.proof.current)
             if key in self.seen:
                 self.closed = True
+                self.stop = "unchanged"
                 return (
                     "Unchanged proposal skipped. Stop and report the previous result."
                 )
@@ -234,6 +262,7 @@ class Proposals:
             emit(f"  Proposal rejected · {self.error}")
             if not isinstance(exc, Rejected):
                 self.closed = True
+                self.stop = "blocked"
             return (
                 "Rejected. "
                 + self.error
@@ -242,6 +271,11 @@ class Proposals:
         self.error = None
         self.summary = clean(description).strip()
         self.closed = not self.report.retryable
+        if self.closed:
+            self.stop = "verified" if self.report.status == "passed" else "blocked"
+        if self.proof.required and self.stop == "verified":
+            self.closed = False
+            return self.proof.review(self.status())
         if (
             getattr(self, "skills", None)
             and self.skills.slug
@@ -252,7 +286,7 @@ class Proposals:
                 + "\nReady. Use git and gh via run according to the user's request."
             )
         return self.status() + (
-            "\nCorrect the full proposal against HEAD."
+            "\nRead the failure and correct the full proposal against HEAD. If verification is unavailable, give a concrete related test in test. Never change a locked regression."
             if not self.closed
             else "\nStop editing and summarize."
         )
@@ -260,6 +294,10 @@ class Proposals:
     def evaluate(self, code, plan, emit):
         draft = prepared(code, plan, handles=self.handles)
         clean_base(self.root, self.base, draft)
+        if self.proof.required and self.proof.locked is None:
+            with isolated(self.root, self.base) as control:
+                control.unsupported = code.unsupported
+                self.proof.establish(control, bool(self.benchmark_check), emit)
         written = apply(code, draft)
         changes = written["changes"]
         paths = written["touched"]
@@ -293,6 +331,22 @@ class Proposals:
                 )
         data = diff(code.root, written)
         clean_base(self.root, self.base, draft)
+        if self.proof.required:
+            failure = self.proof.check(
+                code, data, paths, bool(self.benchmark_check), emit
+            )
+            if failure is not None:
+                report = replace(
+                    failure,
+                    detail=failure.detail
+                    + "\nOther checks: "
+                    + report.status
+                    + " "
+                    + report.detail[:250],
+                )
+            elif report.status != "passed":
+                report = replace(report, retryable=True)
+            emit("  Regression · " + self.proof.receipt())
         self.paths, self.report, self.data = paths, report, data
         if report.retryable:
             emit("  Repair requested · " + report.detail)
@@ -306,6 +360,11 @@ class Proposals:
         )
 
     def output(self, emit, *, save, pipe):
+        if self.proof.required:
+            outcome = self.stop or ("incomplete" if self.error else "budget")
+            emit(
+                f"  Fix result · {outcome} · {self.proof.state} · {self.attempts} attempts"
+            )
         if self.data is None:
             return ""
         status = self.status()

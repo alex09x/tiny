@@ -101,7 +101,15 @@ def command(job, patch):
             + base64.b64encode(patch)
             + b" | base64 -d | git apply - || exit 42\n"
         )
-    if files is None:
+    if job.get("probe"):
+        if files is not None or "evaluation" in job:
+            raise ValueError("Reproduction has a fixed command")
+        script += b"""source /opt/miniconda3/bin/activate testbed || exit 43
+export PYTHONPATH="/testbed:/testbed/src:/testbed/lib:/testbed/tests"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+exec python -m unittest -v test_tiny_regression._TinyProbe.test_tiny_regression
+"""
+    elif files is None:
         script += job["evaluation"].encode()
     else:
         script += b"""source /opt/miniconda3/bin/activate testbed || exit 43
