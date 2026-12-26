@@ -10,7 +10,7 @@ import os
 import subprocess
 import threading
 import uuid
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 def layout(root):
@@ -48,7 +48,8 @@ def layout(root):
             timeout=25,
         ).strip()
 
-    with HTTPServer(("127.0.0.1", 0), Page) as server:
+    # Chromium can open a second socket without sending a request.
+    with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -62,8 +63,11 @@ def layout(root):
             checks["keyboard focus"] = json.loads(browser("eval", FOCUS))
             return checks
         finally:
-            server.shutdown()
-            browser("close")
+            try:
+                browser("close")
+            finally:
+                server.shutdown()
+                thread.join()
 
 
 SCRIPT = """(() => {

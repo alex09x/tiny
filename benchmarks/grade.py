@@ -10,6 +10,9 @@ import json
 import re
 import subprocess
 from html.parser import HTMLParser
+from types import SimpleNamespace
+
+from check_route import permitted
 
 from . import ROOT, apply_patch, git
 
@@ -27,9 +30,10 @@ def error(detail):
     return {"status": "error", "passed": 0, "checks": 0, "detail": detail[:250]}
 
 
-def remote(root, *args):
+def remote(root, *args, node=None):
+    pin = ["--pin-node", node] if node else []
     return subprocess.run(
-        ["prod-code", "exec", "--timeout-secs", "600", "--no-pull", "--", *args],
+        ["prod-code", "exec", *pin, "--timeout-secs", "600", "--no-pull", "--", *args],
         check=False,
         cwd=root,
         capture_output=True,
@@ -72,6 +76,43 @@ def rust(root, task):
     return verdict(ok, ok + fail, "Rust regression" if fail else "")
 
 
+def alternatives(root):
+    try:
+        status = json.loads(
+            subprocess.check_output(
+                ["prod-code", "status", "--json"],
+                cwd=root,
+                timeout=10,
+                stdin=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        )
+        return permitted(SimpleNamespace(root=root, exclude=None), {status["remote"]})
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return []
+
+
+def workers(root):
+    yield None
+    yield from alternatives(root)
+
+
+def sandboxed(root, group, files):
+    for node in workers(root):
+        p = remote(
+            root, "python3", "-I", "-B", "judge_tiny.py", group, *files, node=node
+        )
+        line = next(
+            (s for s in p.stdout.splitlines() if s.startswith("TINY_SCORE ")), None
+        )
+        if p.returncode or not line:
+            return {"error": "build node did not return a score"}
+        data = json.loads(line[11:])
+        if data != {"not_started": "missing_bwrap"}:
+            return data
+    return {"error": "missing Bubblewrap on permitted workers"}
+
+
 def executable(root, task):
     files = list(task.get("tests", []))
     if "hidden" in task:
@@ -80,11 +121,7 @@ def executable(root, task):
     # Linux runner, using the standard library and a networkless container.
     (root / "judge_tiny.py").write_bytes((ROOT / "node.py").read_bytes())
     git(root, "add", "-f", "judge_tiny.py", *files)
-    p = remote(root, "python3", "-I", "-B", "judge_tiny.py", task["group"], *files)
-    line = next((s for s in p.stdout.splitlines() if s.startswith("TINY_SCORE ")), None)
-    if p.returncode or not line:
-        return error("build node did not return a score")
-    data = json.loads(line[11:])
+    data = sandboxed(root, task["group"], files)
     if "error" in data:
         return error(data["error"])
     fail = data["failed"]

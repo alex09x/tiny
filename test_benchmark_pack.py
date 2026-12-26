@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from benchmarks import DATA, apply_patch, cases, checkout, git
-from benchmarks.grade import grade, rust, verdict
+from benchmarks.grade import grade, rust, sandboxed, verdict
 from benchmarks.report import aggregate, compare, delta
 from benchmarks.runner import candidate, contract, diagnostics, export, trial, usage
 from bridge import TinyError
@@ -173,6 +173,96 @@ class FrozenPack(unittest.TestCase):
         )
         self.assertEqual(stats["operation_times"][label]["total_ms"], 157)
         self.assertEqual(stats["verification_requests"], 1)
+
+    def test_trial_grades_the_returned_patch_independently_of_local_status(self):
+        task = cases("v1", ["M01"])[0]
+        data = b"sample patch"
+        for status in ("verified", "blocked", "budget", "unchanged"):
+            stats = {"stop": status, "tokens": 23}
+            with (
+                self.subTest(status=status),
+                patch("benchmarks.runner.candidate", return_value=(data, stats)),
+                patch("benchmarks.runner.drop_copy"),
+                patch("benchmarks.runner.grade", return_value=verdict(2, 3)) as judge,
+            ):
+                row = trial(task, self.d, "mock", 6, 1, None)
+                judge.assert_called_once()
+                self.assertEqual(judge.call_args.args[-1], data)
+                self.assertEqual((row["status"], row["checks"]), ("fail", 3))
+                self.assertEqual(row["stop"], status)
+        with (
+            patch(
+                "benchmarks.runner.candidate",
+                return_value=(b"", {"stop": "proxy_connection"}),
+            ),
+            patch("benchmarks.runner.drop_copy"),
+            patch("benchmarks.runner.grade") as judge,
+        ):
+            row = trial(task, self.d, "mock", 6, 1, None)
+            judge.assert_not_called()
+            self.assertEqual(
+                (row["status"], row["detail"]), ("error", "proxy_connection")
+            )
+
+    def test_grade_moves_only_before_the_sandbox_starts(self):
+        import subprocess
+
+        def reply(data):
+            return subprocess.CompletedProcess(
+                [], 0, "TINY_SCORE " + json.dumps(data), ""
+            )
+
+        missing = reply({"not_started": "missing_bwrap"})
+        score = {"checks": 3, "failed": ["bad"]}
+        with (
+            patch("benchmarks.grade.alternatives", return_value=["second", "third"]),
+            patch(
+                "benchmarks.grade.remote", side_effect=[missing, reply(score)]
+            ) as rpc,
+        ):
+            self.assertEqual(sandboxed(self.repo, "multi", ["test_a.py"]), score)
+            self.assertEqual(
+                [x.kwargs["node"] for x in rpc.call_args_list], [None, "second"]
+            )
+        with (
+            patch("benchmarks.grade.alternatives", return_value=[]),
+            patch("benchmarks.grade.remote", return_value=missing) as rpc,
+        ):
+            self.assertIn("Bubblewrap", sandboxed(self.repo, "shell", [])["error"])
+            rpc.assert_called_once()
+        with (
+            patch("benchmarks.grade.alternatives") as nodes,
+            patch("benchmarks.grade.remote", return_value=reply({"error": "timeout"})),
+        ):
+            self.assertEqual(sandboxed(self.repo, "multi", []), {"error": "timeout"})
+            nodes.assert_not_called()
+
+    def test_idle_browser_connection_does_not_block_the_page(self):
+        import socket
+        from http.client import HTTPConnection
+        from urllib.parse import urlsplit
+
+        from benchmarks.visual import layout
+
+        (self.d / "index.html").write_bytes(b"demo")
+        (self.d / "style.css").write_bytes(b"")
+
+        def browser(cmd, **kwargs):
+            if cmd[3] == "open":
+                url = urlsplit(cmd[4])
+                with socket.create_connection((url.hostname, url.port), timeout=3):
+                    client = HTTPConnection(url.hostname, url.port, timeout=2)
+                    try:
+                        client.request("GET", "/")
+                        self.assertEqual(client.getresponse().read(), b"demo")
+                    finally:
+                        client.close()
+            if cmd[3] == "eval":
+                return "true" if "activeElement" in cmd[4] else '{"loaded":true}'
+            return ""
+
+        with patch("benchmarks.visual.subprocess.check_output", side_effect=browser):
+            self.assertTrue(all(layout(self.d).values()))
 
     def test_trial_drops_only_disposable_copy_even_on_error(self):
         task = cases("v1", ["R01"])[0]

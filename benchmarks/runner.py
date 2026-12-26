@@ -244,7 +244,9 @@ def trial(task, repo, model, steps, attempt, replay):
                 start = time.monotonic()
                 output, stats = candidate(task, root, model, steps)
                 row.update(stats, seconds=round(time.monotonic() - start, 3))
-                if row.get("stop"):
+                # A returned patch still needs the independent grader, even when
+                # Tiny already reported its own verification outcome.
+                if not output and row.get("stop"):
                     if row["stop"] in {
                         "No edits proposed",
                         "Analyzer errors",

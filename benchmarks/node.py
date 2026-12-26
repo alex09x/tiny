@@ -89,6 +89,11 @@ print(json.dumps(checks))
 
 
 if __name__ == "__main__":
+    # This is the only safe point to ask for another worker. No candidate
+    # process has started, and no command will run without its sandbox.
+    if not shutil.which("bwrap"):
+        print('TINY_SCORE {"not_started":"missing_bwrap"}')
+        sys.exit(0)
     try:
         if sys.argv[1] == "shell":
             failures = shell()

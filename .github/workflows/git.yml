@@ -34,5 +34,8 @@ jobs:
           python3 -B -m unittest -v test_git_cli test_delivery test_pulls test_pr_ci test_skills \
             test_exact.ExactTest.test_one_cli_protocol_and_shared_read_policy \
             test_exact.ExactTest.test_doctor_checks_native_operations_behind_shortcuts \
+            test_benchmark_pack.FrozenPack.test_trial_grades_the_returned_patch_independently_of_local_status \
+            test_benchmark_pack.FrozenPack.test_grade_moves_only_before_the_sandbox_starts \
+            test_benchmark_pack.FrozenPack.test_idle_browser_connection_does_not_block_the_page \
             test_unified.Unified.test_question_and_read_only \
             test_unified.Unified.test_repair_keeps_reads_and_draft_and_skips_redundant_summary
