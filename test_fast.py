@@ -3,6 +3,7 @@
 # Contact: alex@prod.codes
 # Author: https://prod.codes/about/
 
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -169,6 +170,77 @@ class FastTest(unittest.TestCase):
             prefetch.requests("worker_limit worker_limit", tracked),
             [{"symbol": "worker_limit"}],
         )
+
+    def test_named_companion_stays_in_the_same_folder_and_language(self):
+        files = {
+            "src/queue.rs",
+            "src/queue_limits.rs",
+            "other/queue_limits.rs",
+            "src/queue_limits.sh",
+        }
+        self.assertEqual(
+            prefetch.companion("Check its limits", files, "src/queue.rs"),
+            "src/queue_limits.rs",
+        )
+        self.assertIsNone(
+            prefetch.companion("Read src/queue.rs", files, "src/queue.rs")
+        )
+        for name in (
+            "src/queue_secrets.rs",
+            "src/queue_test.rs",
+            "src/queue_LIMITS.rs",
+        ):
+            selected = prefetch.companion(
+                "Check limits, secrets and test", files | {name}, "src/queue.rs"
+            )
+            self.assertNotEqual(name, selected)
+        ambiguous = files | {"src/queue-limits.rs"}
+        self.assertIsNone(
+            prefetch.companion(
+                "Check limits in src/queue.rs", ambiguous, "src/queue.rs"
+            )
+        )
+
+    def test_companion_needs_explicit_hint_small_files_and_a_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.code.root = root = Path(tmp).resolve()
+            names = ["model.py", "model_limits.py"]
+            self.git.tracked.return_value = names
+            for name in names:
+                (root / name).write_text("sample")
+            self.code.start = Mock()
+
+            def collect(primary, question="Check limits for model.py"):
+                replies = [
+                    {
+                        "id": f"r{i}",
+                        "status": "ok",
+                        "value": {"text": s, "start_line": 1, "path": names[i]},
+                    }
+                    for i, s in enumerate([primary, "LIMIT = 4"])
+                ]
+                self.code.request = Mock(
+                    return_value={"structuredContent": {"steps": replies}}
+                )
+                text, _ = prefetch.collect(self.clients, question)
+                return text, len(
+                    self.code.request.call_args.args[1]["arguments"]["steps"]
+                )
+
+            ref = "from model_limits import LIMIT"
+            text, n = collect(ref)
+            self.assertEqual(n, 2)
+            self.assertIn("LIMIT = 4", text)
+            self.assertNotIn(
+                "LIMIT = 4", collect("from model_limits_extra import *")[0]
+            )
+            self.assertNotIn("LIMIT = 4", collect(ref, "Read model.py")[0])
+            self.assertEqual(collect(ref, "Read limits in model.py:7")[1], 1)
+            (root / names[1]).write_text("x" * prefetch.BUDGET)
+            self.assertEqual(collect(ref)[1], 1)
+            (root / names[1]).unlink()
+            (root / names[1]).symlink_to(root / names[0])
+            self.assertEqual(collect(ref)[1], 1)
 
     def test_no_follow_of_imports_or_untrusted_paths(self):
         self.code.start = Mock()

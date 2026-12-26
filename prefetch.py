@@ -70,6 +70,22 @@ def names(question):
     )[:LIMIT]
 
 
+def companion(question, tracked, path):
+    """Only join names from the user's question, never follow an import from a file."""
+    anchor = PurePosixPath(path)
+    if not anchor.suffix or not source(path) or not anchor.stem.isidentifier():
+        return None
+    words = set(re.findall(r"\b[A-Za-z][A-Za-z0-9]{2,}\b", question[:6000]))
+    matches = set()
+    for word in words:
+        for sep in ("_", "-"):
+            filename = anchor.stem + sep + word + anchor.suffix
+            candidate = str(anchor.with_name(filename))
+            if candidate in tracked and source(candidate):
+                matches.add(candidate)
+    return matches.pop() if len(matches) == 1 else None
+
+
 def requests(question, tracked):
     paths = {}
     for token, line in TOKEN.findall(question[:6000]):
@@ -106,10 +122,33 @@ def requests(question, tracked):
     return list(paths.values()) or [{"symbol": n} for n in symbols]
 
 
+def small_source(root, name):
+    path = root / name
+    try:
+        return (
+            path.resolve() == path.absolute()
+            and path.is_file()
+            and path.stat().st_size <= BUDGET // 4
+        )
+    except (RuntimeError, OSError):
+        return False
+
+
 def collect(servers, question, stats=None):
     code = servers["code"]
     tracked = set(servers["git"].tracked())
     targets = requests(question, tracked)
+    related = None
+    if len(targets) == 1 and set(targets[0]) == {"path"}:
+        primary = targets[0]["path"]
+        candidate = companion(question, tracked, primary)
+        if (
+            candidate
+            and small_source(code.root, primary)
+            and small_source(code.root, candidate)
+        ):
+            related = candidate
+            targets.append({"path": candidate})
     if not targets:
         return "", 0
     code.start()
@@ -151,6 +190,7 @@ def collect(servers, question, stats=None):
     room = BUDGET // len(steps) - 3
     result = response.get("structuredContent") or {}
     requested = {s["id"]: s["args"] for s in steps}
+    referenced = False
     for step in result.get("steps", [])[:LIMIT]:
         if step.get("status") != "ok":
             continue
@@ -171,6 +211,13 @@ def collect(servers, question, stats=None):
         raw = item.get("text", "")
         if not isinstance(raw, str) or not raw or "\0" in raw:
             continue
+        if related:
+            if path == related:
+                if not referenced:
+                    continue
+            else:
+                stem = re.escape(PurePosixPath(related).stem)
+                referenced = bool(re.search(rf"(?<!\w){stem}(?!\w)", raw))
         first = item["start_line"]
         text = (
             path
