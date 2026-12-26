@@ -8,9 +8,9 @@ publish = false
 anyhow = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
-# Same Rust engine as the prod-code CLI. Pinned to v0.7.4.
-engine = { package = "prod-code-mcp", git = "https://github.com/alex09x/prod-code.git", rev = "77e65fe09d26f44185e630951523f71f44ca6c10" }
-prod-code-protocol = { git = "https://github.com/alex09x/prod-code.git", rev = "77e65fe09d26f44185e630951523f71f44ca6c10" }
+# Keep the engine and protocol on the same prod-code revision.
+engine = { package = "prod-code-mcp", git = "https://github.com/alex09x/prod-code.git", rev = "36980379b61497ac597196a25429585ddc5b1cc2" }
+prod-code-protocol = { git = "https://github.com/alex09x/prod-code.git", rev = "36980379b61497ac597196a25429585ddc5b1cc2" }
 
 [profile.dev]
 debug = 0
